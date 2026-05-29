@@ -1,0 +1,136 @@
+import { sideToMove } from './chessGame'
+import { StockfishClient } from './stockfishClient'
+
+const MATE_SCORE = 100000
+
+function scoreToCp(line) {
+  if (!line) return 0
+  if (line.mate !== null && line.mate !== undefined) {
+    return (line.mate > 0 ? 1 : -1) * (MATE_SCORE - Math.min(Math.abs(line.mate), 100) * 100)
+  }
+  return line.scoreCp ?? 0
+}
+
+function scoreForWhite(scoreCp, fen) {
+  return sideToMove(fen) === 'w' ? scoreCp : -scoreCp
+}
+
+function lineScoreForWhite(line, fen) {
+  return scoreForWhite(scoreToCp(line), fen)
+}
+
+function playedMoveScoreForMover(before, after, move) {
+  const playedLine = before.lines.find((line) => line.moveUci === move.uci)
+
+  if (playedLine) {
+    return scoreToCp(playedLine)
+  }
+
+  return -scoreToCp(after.lines[0])
+}
+
+function playedMoveScoreForWhite(before, after, move) {
+  const playedLine = before.lines.find((line) => line.moveUci === move.uci)
+
+  if (playedLine) {
+    return lineScoreForWhite(playedLine, move.fenBefore)
+  }
+
+  return lineScoreForWhite(after.lines[0], move.fenAfter)
+}
+
+function isGreatMove(move, lines, bestScore) {
+  const [bestLine, ...alternatives] = lines
+
+  return bestLine?.moveUci === move.uci
+    && alternatives.length > 0
+    && alternatives.every((line) => bestScore - scoreToCp(line) >= 100)
+}
+
+export function classifyMove(loss, move, lines, bestScore) {
+  if (isGreatMove(move, lines, bestScore)) return 'great'
+  if (lines[0]?.moveUci === move.uci) return 'best'
+  if (loss <= 30) return 'good'
+  if (loss >= 100) return 'blunder'
+  return 'inaccuracy'
+}
+
+export function accuracyFromLoss(loss) {
+  return Math.max(0, Math.min(100, 100 - Math.pow(Math.max(0, loss), 0.85)))
+}
+
+export async function analyzeGame(game, { depth = 10, signal, onProgress } = {}) {
+  const client = new StockfishClient()
+  const results = []
+
+  try {
+    await client.init()
+
+    for (const [index, move] of game.moves.entries()) {
+      if (signal?.aborted) throw new DOMException('Analysis cancelled', 'AbortError')
+
+      const before = await client.analyzeFen(move.fenBefore, { depth })
+      const after = await client.analyzeFen(move.fenAfter, { depth: Math.max(6, depth - 2), multiPv: 1 })
+      const bestScore = scoreToCp(before.lines[0])
+      const playedScore = playedMoveScoreForMover(before, after, move)
+      const followUpLine = after.lines[0] || null
+      const centipawnLoss = Math.max(0, Math.round(bestScore - playedScore))
+
+      results.push({
+        ply: move.ply,
+        playedSan: move.san,
+        playedUci: move.uci,
+        bestMoves: before.lines,
+        evalBeforeCp: Math.round(lineScoreForWhite(before.lines[0], move.fenBefore)),
+        evalAfterCp: Math.round(playedMoveScoreForWhite(before, after, move)),
+        centipawnLoss,
+        classification: classifyMove(centipawnLoss, move, before.lines, bestScore),
+        followUp: followUpLine ? {
+          scoreCp: followUpLine.scoreCp,
+          mate: followUpLine.mate,
+          pv: followUpLine.pv,
+          pvSan: followUpLine.pvSan,
+        } : null,
+      })
+
+      onProgress?.({ completed: index + 1, total: game.moves.length })
+    }
+  } finally {
+    client.terminate()
+  }
+
+  return { moves: results, accuracy: calculateAccuracy(game.moves, results) }
+}
+
+export async function analyzePosition(fen, { depth = 15, multiPv = 5, signal } = {}) {
+  if (signal?.aborted) throw new DOMException('Analysis cancelled', 'AbortError')
+
+  const client = new StockfishClient()
+
+  try {
+    await client.init()
+    if (signal?.aborted) throw new DOMException('Analysis cancelled', 'AbortError')
+    return await client.analyzeFen(fen, { depth, multiPv })
+  } finally {
+    client.terminate()
+  }
+}
+
+export function calculateAccuracy(moves, analysis) {
+  const buckets = { w: [], b: [] }
+
+  analysis.forEach((entry, index) => {
+    const color = moves[index]?.color
+    if (color) buckets[color].push(accuracyFromLoss(entry.centipawnLoss))
+  })
+
+  return {
+    white: average(buckets.w),
+    black: average(buckets.b),
+  }
+}
+
+function average(values) {
+  if (!values.length) return null
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
+}
