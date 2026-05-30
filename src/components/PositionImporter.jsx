@@ -56,12 +56,13 @@ function PositionImporter({
   const castlingRights = new Set(fenParts[2] === '-' ? [] : fenParts[2].split(''))
 
   return (
-    <section className="card importer position-importer">
-      <div>
-        <p className="eyebrow">Chessvision import</p>
-        <h2>Analyze a board screenshot</h2>
-        <p className="helper-text">Upload a square, upright board screenshot and the app will detect the piece placement, convert it to FEN, and analyze this position only.</p>
-      </div>
+    <details className="card importer position-importer collapsible">
+      <summary>
+        <span className="eyebrow">Chessvision import</span>
+        <span className="summary-title">Analyze a board screenshot</span>
+        <span className="summary-hint">click to expand</span>
+      </summary>
+      <p className="helper-text">Upload a square, upright board screenshot and the app will detect the piece placement, convert it to FEN, and analyze this position only.</p>
       <div className="vision-grid">
         <label className="screenshot-drop">
           {screenshotUrl ? <img src={screenshotUrl} alt="Detected chess board crop" /> : <span>{isRecognizing ? 'Detecting…' : 'Upload board screenshot'}</span>}
@@ -121,7 +122,7 @@ function PositionImporter({
       {positionAnalysis && (
         <p className="helper-text">Analyzed at depth {positionAnalysis.depth} with {positionAnalysis.lines.length} engine candidate{positionAnalysis.lines.length === 1 ? '' : 's'}.</p>
       )}
-    </section>
+    </details>
   )
 }
 

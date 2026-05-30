@@ -37,6 +37,7 @@ function App() {
   const [screenshotUrl, setScreenshotUrl] = useState('')
   const [visionStatus, setVisionStatus] = useState('')
   const [isRecognizing, setIsRecognizing] = useState(false)
+  const [isPgnImporterOpen, setIsPgnImporterOpen] = useState(true)
   const abortRef = useRef(null)
 
   useEffect(() => () => {
@@ -157,6 +158,7 @@ function App() {
         onProgress: setProgress,
       })
       setAnalysis(result)
+      setIsPgnImporterOpen(false)
     } catch (analysisError) {
       if (analysisError.name !== 'AbortError') {
         setError(analysisError.message || 'Stockfish analysis failed.')
@@ -240,6 +242,8 @@ function App() {
         error={error}
         isAnalyzing={isAnalyzing}
         progress={progress}
+        isOpen={isPgnImporterOpen}
+        onToggle={setIsPgnImporterOpen}
         onPgnChange={setPgn}
         onParse={loadGame}
         onAnalyze={runAnalysis}

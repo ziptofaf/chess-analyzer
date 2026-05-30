@@ -1,15 +1,16 @@
-function PgnImporter({ pgn, error, isAnalyzing, progress, onPgnChange, onParse, onAnalyze, onCancel }) {
+function PgnImporter({ pgn, error, isAnalyzing, progress, isOpen, onToggle, onPgnChange, onParse, onAnalyze, onCancel }) {
   async function handleFile(event) {
     const file = event.target.files?.[0]
     if (file) onPgnChange(await file.text())
   }
 
   return (
-    <section className="card importer">
-      <div>
-        <p className="eyebrow">PGN import</p>
-        <h2>Analyze a chess game</h2>
-      </div>
+    <details className="card importer collapsible" open={isOpen} onToggle={(event) => onToggle(event.currentTarget.open)}>
+      <summary>
+        <span className="eyebrow">PGN import</span>
+        <span className="summary-title">Analyze a chess game</span>
+        <span className="summary-hint">{isOpen ? '' : 'click to expand'}</span>
+      </summary>
       <textarea
         value={pgn}
         onChange={(event) => onPgnChange(event.target.value)}
@@ -33,7 +34,7 @@ function PgnImporter({ pgn, error, isAnalyzing, progress, onPgnChange, onParse, 
         </div>
       )}
       {error && <p className="error">{error}</p>}
-    </section>
+    </details>
   )
 }
 

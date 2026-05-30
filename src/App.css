@@ -12,10 +12,10 @@
 
 .eyebrow {
   color: var(--accent);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
-  margin: 0 0 6px;
+  margin: 0 0 2px;
   text-transform: uppercase;
 }
 
@@ -24,7 +24,17 @@
   border: 1px solid var(--border);
   border-radius: 18px;
   box-shadow: var(--shadow);
-  padding: 20px;
+  padding: 14px 16px;
+}
+
+.card h2 {
+  font-size: 18px;
+  margin: 2px 0 8px;
+}
+
+.card h3 {
+  font-size: 14px;
+  margin: 10px 0 6px;
 }
 
 button,
@@ -61,6 +71,56 @@ button:disabled {
 
 .importer {
   flex-direction: column;
+}
+
+.collapsible {
+  display: block;
+}
+
+.collapsible > summary {
+  align-items: baseline;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  list-style: none;
+  user-select: none;
+}
+
+.collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.collapsible > summary::before {
+  color: var(--text-muted);
+  content: '▸';
+  display: inline-block;
+  font-size: 14px;
+  transition: transform 120ms ease;
+}
+
+.collapsible[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.collapsible > summary .summary-title {
+  color: var(--text-h);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.collapsible > summary .summary-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.collapsible[open] > summary .summary-hint {
+  display: none;
+}
+
+.collapsible[open] > * + * {
+  margin-top: 14px;
 }
 
 .import-actions,
@@ -308,29 +368,40 @@ textarea {
 
 .board {
   aspect-ratio: 1;
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   grid-template-rows: repeat(8, 1fr);
-  margin-top: 14px;
+  margin: 8px auto 0;
+  max-width: 480px;
   overflow: hidden;
   border-radius: 14px;
+  width: 100%;
 }
 
 .board-nav {
   justify-content: center;
-  margin-top: 14px;
+  margin-top: 8px;
+}
+
+.board-nav button {
+  padding: 6px 12px;
 }
 
 .material-difference {
   align-items: center;
   background: var(--button-bg);
-  border-radius: 12px;
+  border-radius: 10px;
   display: grid;
   gap: 8px;
   grid-template-columns: 1fr auto 1fr;
-  margin-top: 14px;
-  padding: 10px 12px;
+  margin-top: 8px;
+  padding: 6px 10px;
   text-align: center;
+}
+
+.material-difference span {
+  font-size: 12px;
 }
 
 .material-difference strong {
@@ -368,7 +439,7 @@ textarea {
 
 .piece {
   color: #111827;
-  font-size: clamp(30px, 6vw, 58px);
+  font-size: 10cqw;
   line-height: 1;
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.4);
 }
@@ -394,8 +465,12 @@ textarea {
 .accuracy-grid,
 .current-analysis dl {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-columns: repeat(2, 1fr);
+}
+
+.current-analysis dl {
+  margin: 0 0 8px;
 }
 
 .metric,
@@ -404,8 +479,8 @@ textarea {
 .follow-up-line button,
 .line-replay {
   background: var(--button-bg);
-  border-radius: 12px;
-  padding: 12px;
+  border-radius: 10px;
+  padding: 8px 10px;
 }
 
 .metric span,
@@ -414,26 +489,28 @@ dt,
 .line-replay small,
 .line-replay span {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .metric strong,
 dd {
   color: var(--text-h);
-  font-size: 24px;
+  font-size: 18px;
   font-weight: 700;
   margin: 0;
 }
 
 .best-lines {
   display: grid;
-  gap: 10px;
-  padding-left: 22px;
+  gap: 6px;
+  list-style-position: inside;
+  margin: 0;
+  padding-left: 0;
 }
 
 .best-lines li strong {
   color: var(--text-h);
-  margin-right: 12px;
+  margin-right: 10px;
 }
 
 .best-lines li {
@@ -442,13 +519,37 @@ dd {
 
 .best-lines button,
 .follow-up-line button {
+  align-items: baseline;
   background: transparent;
   border: 0;
-  display: grid;
-  gap: 4px;
-  padding: 12px;
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
   text-align: left;
   width: 100%;
+}
+
+.best-lines button strong,
+.follow-up-line button strong {
+  flex: 0 0 auto;
+}
+
+.best-lines button span,
+.follow-up-line button span {
+  color: var(--text-muted);
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.best-lines button small,
+.follow-up-line button small {
+  flex: 1 1 auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .best-lines button:hover,
@@ -457,7 +558,7 @@ dd {
 }
 
 .follow-up-line {
-  margin-top: 18px;
+  margin-top: 10px;
 }
 
 .follow-up-line button {
@@ -477,9 +578,10 @@ dd {
 .line-replay {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   justify-content: space-between;
-  margin-top: 14px;
+  margin-top: 8px;
+  padding: 8px 10px;
 }
 
 .line-replay strong {
