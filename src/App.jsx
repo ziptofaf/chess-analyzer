@@ -131,7 +131,10 @@ function App() {
         return result.cropUrl
       })
       setPositionFen(result.fen)
-      setVisionStatus(`Detected a ${result.sourceSize.width}×${result.sourceSize.height} image, cropped the board, normalized it to ${result.boardSize}×${result.boardSize} (${result.tileSize}×${result.tileSize} per square), and read it as ${result.orientation === 'black' ? 'White' : 'Black'} at the bottom. Verify side to move/castling, then analyze.`)
+      const sideText = result.detectedSide
+        ? `${result.detectedSide === 'w' ? 'White' : 'Black'} to move (from last-move highlight)`
+        : 'side to move not auto-detected — set it manually'
+      setVisionStatus(`Detected ${result.theme === 'lichess' ? 'lichess' : 'chess.com'} board, ${result.orientation === 'black' ? 'White' : 'Black'} at the bottom. ${sideText}. Verify castling, then analyze.`)
     } catch (visionError) {
       setVisionStatus('Could not auto-detect this screenshot. Try a square, upright board crop or correct the FEN manually.')
       setError(visionError.message || 'Chessvision recognition failed.')

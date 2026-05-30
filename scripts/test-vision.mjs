@@ -5,19 +5,35 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { PNG } from 'pngjs'
+import { Resvg } from '@resvg/resvg-js'
 
 const TILE_PX = 64
 const BOARD_PX = TILE_PX * 8
 const EMPTY_FOREGROUND_THRESHOLD = 0.04
-const WHITE_BRIGHTNESS_THRESHOLD = 150
+const LIGHT_PIXEL_BRIGHTNESS = 180
+const DARK_PIXEL_BRIGHTNESS = 80
+const WHITE_LIGHT_RATIO_THRESHOLD = 0.4
 
-const PIECE_FILES = {
-  K: 'wk.png', Q: 'wq.png', R: 'wr.png', B: 'wb.png', N: 'wn.png', P: 'wp.png',
-  k: 'bk.png', q: 'bq.png', r: 'br.png', b: 'bb.png', n: 'bn.png', p: 'bp.png',
+const PIECE_SETS = {
+  chesscom: {
+    dir: 'public/pieces',
+    files: {
+      K: 'wk.png', Q: 'wq.png', R: 'wr.png', B: 'wb.png', N: 'wn.png', P: 'wp.png',
+      k: 'bk.png', q: 'bq.png', r: 'br.png', b: 'bb.png', n: 'bn.png', p: 'bp.png',
+    },
+  },
+  lichess: {
+    dir: 'public/pieces/lichess',
+    files: {
+      K: 'wK.svg', Q: 'wQ.svg', R: 'wR.svg', B: 'wB.svg', N: 'wN.svg', P: 'wP.svg',
+      k: 'bK.svg', q: 'bQ.svg', r: 'bR.svg', b: 'bB.svg', n: 'bN.svg', p: 'bP.svg',
+    },
+  },
 }
 
 const EXPECTED_SS1 = 'r7/p1qk1p2/1p1bp1p1/3p4/8/2B2Q1P/PPP2PP1/R4RK1'
 const EXPECTED_SS2 = 'r4rk1/p4pp1/2R1p2p/8/P2Pq3/4P3/5PPP/R1Q3K1'
+const EXPECTED_SS3 = 'r3r1k1/pp2bppp/2n2p2/3p4/2pP4/P1P2N1P/1P3PP1/R3R1K1'
 
 function expandLocal(p) { return p.split('/').map((r) => r.replace(/[1-8]/g, (d) => '1'.repeat(Number(d)))) }
 function rotate180(fen) {
@@ -37,11 +53,30 @@ function readPng(file) {
 }
 
 function isBoardColor(r, g, b) {
-  if (r >= 215 && r <= 250 && g >= 215 && g <= 250 && b >= 180 && b <= 220 && r - b >= 18) return true
+  if (r >= 215 && r <= 250 && g >= 200 && g <= 250 && b >= 170 && b <= 220 && r - b >= 18 && r >= g - 5) return true
   if (r >= 90 && r <= 150 && g >= 130 && g <= 180 && b >= 60 && b <= 120 && g > r && g > b) return true
+  if (r >= 150 && r <= 215 && g >= 110 && g <= 170 && b >= 70 && b <= 135 && r > g && g > b && r - b >= 45) return true
+  if (isHighlightColor(r, g, b)) return true
+  return false
+}
+
+function isHighlightColor(r, g, b) {
   if (r >= 220 && g >= 200 && b >= 60 && b <= 175 && (r + g) / 2 - b >= 55) return true
   if (r >= 165 && r <= 215 && g >= 180 && g <= 220 && b >= 60 && b <= 115 && g >= r - 5) return true
+  if (r >= 180 && r <= 230 && g >= 180 && g <= 230 && b >= 60 && b <= 150 && Math.abs(r - g) < 25 && (r + g) / 2 - b >= 55) return true
+  if (r >= 145 && r <= 200 && g >= 140 && g <= 195 && b >= 25 && b <= 100 && Math.abs(r - g) < 25 && (r + g) / 2 - b >= 65) return true
   return false
+}
+
+function detectTheme(boardData) {
+  let green = 0
+  let brown = 0
+  for (let i = 0; i < boardData.length; i += 4) {
+    const r = boardData[i], g = boardData[i + 1], b = boardData[i + 2]
+    if (r >= 90 && r <= 150 && g >= 130 && g <= 180 && b >= 60 && b <= 120 && g > r && g > b) green += 1
+    else if (r >= 150 && r <= 215 && g >= 110 && g <= 170 && b >= 70 && b <= 135 && r > g && g > b && r - b >= 45) brown += 1
+  }
+  return brown > green ? 'lichess' : 'chesscom'
 }
 
 function detectBoardBounds(png) {
@@ -131,10 +166,19 @@ function resamplePiece(png) {
   return out
 }
 
-function loadTemplates(piecesDir) {
+function rasterizeSvg(svgPath) {
+  const svg = fs.readFileSync(svgPath, 'utf8')
+  const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: TILE_PX } })
+  const png = resvg.render().asPng()
+  return PNG.sync.read(png)
+}
+
+function loadTemplatesForTheme(root, theme) {
+  const set = PIECE_SETS[theme]
   const templates = {}
-  for (const [piece, filename] of Object.entries(PIECE_FILES)) {
-    const png = readPng(path.join(piecesDir, filename))
+  for (const [piece, filename] of Object.entries(set.files)) {
+    const file = path.join(root, set.dir, filename)
+    const png = filename.endsWith('.svg') ? rasterizeSvg(file) : readPng(file)
     const data = resamplePiece(png)
     const mask = new Uint8Array(TILE_PX * TILE_PX)
     let area = 0
@@ -152,22 +196,29 @@ function loadTemplates(piecesDir) {
 function classifyTile(tileData, templates) {
   const mask = new Uint8Array(TILE_PX * TILE_PX)
   let area = 0
-  let brightnessSum = 0
+  let lightCount = 0
+  let darkCount = 0
+  let highlightCount = 0
   for (let i = 0; i < mask.length; i += 1) {
     const r = tileData[i * 4]
     const g = tileData[i * 4 + 1]
     const b = tileData[i * 4 + 2]
+    if (isHighlightColor(r, g, b)) highlightCount += 1
     if (!isBoardColor(r, g, b)) {
       mask[i] = 1
       area += 1
-      brightnessSum += (r + g + b) / 3
+      const brightness = (r + g + b) / 3
+      if (brightness >= LIGHT_PIXEL_BRIGHTNESS) lightCount += 1
+      else if (brightness <= DARK_PIXEL_BRIGHTNESS) darkCount += 1
     }
   }
 
-  if (area < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) return { piece: '1', area, brightness: 0, scores: {} }
+  const highlighted = highlightCount >= TILE_PX * TILE_PX * 0.25
 
-  const averageBrightness = brightnessSum / area
-  const candidates = averageBrightness > WHITE_BRIGHTNESS_THRESHOLD ? 'KQRBNP' : 'kqrbnp'
+  if (area < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) return { piece: '1', area, brightness: 0, scores: {}, highlighted }
+
+  const lightRatio = lightCount / (lightCount + darkCount || 1)
+  const candidates = lightRatio >= WHITE_LIGHT_RATIO_THRESHOLD ? 'KQRBNP' : 'kqrbnp'
   let best = candidates[0]
   let bestScore = -1
   const scores = {}
@@ -185,7 +236,7 @@ function classifyTile(tileData, templates) {
       best = piece
     }
   }
-  return { piece: best, area, brightness: averageBrightness, scores }
+  return { piece: best, area, lightRatio, scores, highlighted }
 }
 
 function classifyBoard(boardData, templates) {
@@ -217,7 +268,15 @@ function classifyBoard(boardData, templates) {
     for (let f = 0; f < 8; f += 1) row += board[r * 8 + f]
     ranks.push(row.replace(/1+/g, (m) => String(m.length)))
   }
-  return { fen: ranks.join('/'), debug }
+
+  const highlighted = debug.filter((t) => t.highlighted)
+  const movers = highlighted.filter((t) => t.piece !== '1')
+  let detectedSide = null
+  if (highlighted.length > 0 && movers.length === 1) {
+    detectedSide = /[KQRBNP]/.test(movers[0].piece) ? 'b' : 'w'
+  }
+
+  return { fen: ranks.join('/'), debug, highlighted, detectedSide }
 }
 
 function expand(p) {
@@ -240,20 +299,29 @@ function compareBoards(actual, expected) {
 }
 
 const root = path.resolve(import.meta.dirname, '..')
-const piecesDir = path.join(root, 'public/pieces')
-const templates = loadTemplates(piecesDir)
+const templatesByTheme = {
+  chesscom: loadTemplatesForTheme(root, 'chesscom'),
+  lichess: loadTemplatesForTheme(root, 'lichess'),
+}
 
 function runCase(name, file, expected, expectFlipped) {
   const png = readPng(path.join(root, file))
   const bounds = detectBoardBounds(png)
   const boardData = resampleBoard(png, bounds)
-  const { fen } = classifyBoard(boardData, templates)
+  const theme = detectTheme(boardData)
+  const { fen, highlighted, detectedSide } = classifyBoard(boardData, templatesByTheme[theme])
   const adjusted = expectFlipped ? rotate180(fen) : fen
   console.log(`\n${name}`)
-  console.log('  bounds:', bounds)
+  console.log('  bounds:', bounds, 'theme:', theme)
   console.log('  raw   :', fen)
   if (expectFlipped) console.log('  rot180:', adjusted)
   console.log('  expect:', expected)
+  console.log('  highlighted tiles:', highlighted.map((t) => `${'abcdefgh'[t.file]}${8 - t.rank}=${t.piece}`).join(', ') || '(none)')
+  console.log('  side to move:', detectedSide || '(undetermined)')
+  if (expected === null) {
+    console.log('  (no expected provided — verify by eye)')
+    return
+  }
   const diffs = compareBoards(adjusted, expected)
   if (diffs.length === 0) {
     console.log('  SUCCESS: all 64 squares match')
@@ -263,5 +331,7 @@ function runCase(name, file, expected, expectFlipped) {
   }
 }
 
-runCase('ss1.png (white at bottom)', 'images/ss1.png', EXPECTED_SS1, false)
-runCase('ss2.png (flipped, black at bottom)', 'images/ss2.png', EXPECTED_SS2, true)
+runCase('ss1.png (chess.com, white at bottom)', 'images/ss1.png', EXPECTED_SS1, false)
+runCase('ss2.png (chess.com, flipped)', 'images/ss2.png', EXPECTED_SS2, true)
+runCase('ss3.png (lichess, flipped)', 'images/ss3.png', EXPECTED_SS3, true)
+runCase('ss4.png (lichess, normal)', 'images/ss4.png', null, false)
