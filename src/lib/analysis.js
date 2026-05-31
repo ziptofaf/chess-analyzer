@@ -59,6 +59,30 @@ export function accuracyFromLoss(loss) {
   return Math.max(0, Math.min(100, 100 - Math.pow(Math.max(0, loss), 0.85)))
 }
 
+export function buildMoveRecord(before, after, move) {
+  const bestScore = scoreToCp(before.lines[0])
+  const playedScore = playedMoveScoreForMover(before, after, move)
+  const followUpLine = after.lines[0] || null
+  const centipawnLoss = Math.max(0, Math.round(bestScore - playedScore))
+
+  return {
+    ply: move.ply,
+    playedSan: move.san,
+    playedUci: move.uci,
+    bestMoves: before.lines,
+    evalBeforeCp: Math.round(lineScoreForWhite(before.lines[0], move.fenBefore)),
+    evalAfterCp: Math.round(playedMoveScoreForWhite(before, after, move)),
+    centipawnLoss,
+    classification: classifyMove(centipawnLoss, move, before.lines, bestScore),
+    followUp: followUpLine ? {
+      scoreCp: followUpLine.scoreCp,
+      mate: followUpLine.mate,
+      pv: followUpLine.pv,
+      pvSan: followUpLine.pvSan,
+    } : null,
+  }
+}
+
 export async function analyzeGame(game, { depth = 10, signal, onProgress } = {}) {
   const client = new StockfishClient()
   const results = []
@@ -71,27 +95,8 @@ export async function analyzeGame(game, { depth = 10, signal, onProgress } = {})
 
       const before = await client.analyzeFen(move.fenBefore, { depth })
       const after = await client.analyzeFen(move.fenAfter, { depth: Math.max(6, depth - 2), multiPv: 1 })
-      const bestScore = scoreToCp(before.lines[0])
-      const playedScore = playedMoveScoreForMover(before, after, move)
-      const followUpLine = after.lines[0] || null
-      const centipawnLoss = Math.max(0, Math.round(bestScore - playedScore))
 
-      results.push({
-        ply: move.ply,
-        playedSan: move.san,
-        playedUci: move.uci,
-        bestMoves: before.lines,
-        evalBeforeCp: Math.round(lineScoreForWhite(before.lines[0], move.fenBefore)),
-        evalAfterCp: Math.round(playedMoveScoreForWhite(before, after, move)),
-        centipawnLoss,
-        classification: classifyMove(centipawnLoss, move, before.lines, bestScore),
-        followUp: followUpLine ? {
-          scoreCp: followUpLine.scoreCp,
-          mate: followUpLine.mate,
-          pv: followUpLine.pv,
-          pvSan: followUpLine.pvSan,
-        } : null,
-      })
+      results.push(buildMoveRecord(before, after, move))
 
       onProgress?.({ completed: index + 1, total: game.moves.length })
     }

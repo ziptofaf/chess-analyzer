@@ -1,3 +1,6 @@
+import { useMemo, useState } from 'react'
+import { Chess } from 'chess.js'
+
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 }
 
 function ChessBoard({
@@ -6,13 +9,48 @@ function ChessBoard({
   selectedPly = 0,
   isFlipped = false,
   lineReplay,
+  evalCp = null,
   onFlip,
   onSelectPly,
   onCloseLineReplay,
   onPlayLineReplay,
   onPauseLineReplay,
   onStepLineReplay,
+  onMove,
 }) {
+  const [selectedSquare, setSelectedSquare] = useState(null)
+  const isInteractive = typeof onMove === 'function' && !lineReplay
+
+  const legalDestinations = useMemo(() => {
+    if (!isInteractive || !selectedSquare || !position?.fen) return new Set()
+    try {
+      const chess = new Chess(position.fen)
+      return new Set(chess.moves({ square: selectedSquare, verbose: true }).map((move) => move.to))
+    } catch {
+      return new Set()
+    }
+  }, [isInteractive, selectedSquare, position?.fen])
+
+  function handleSquareClick(square) {
+    if (!isInteractive) return
+    if (selectedSquare === square) {
+      setSelectedSquare(null)
+      return
+    }
+    if (selectedSquare && legalDestinations.has(square)) {
+      onMove(selectedSquare, square)
+      setSelectedSquare(null)
+      return
+    }
+    const cell = position.board.flat().find((entry) => entry.square === square)
+    if (cell?.piece) {
+      const stm = position.fen?.split(' ')[1]
+      if (cell.color === stm) setSelectedSquare(square)
+    } else {
+      setSelectedSquare(null)
+    }
+  }
+
   const lastSquares = new Set(position?.lastMove ? [position.lastMove.from, position.lastMove.to] : [])
   const squares = isFlipped ? position.board.flat().toReversed() : position.board.flat()
   const material = materialDifference(position?.fen)
@@ -26,16 +64,30 @@ function ChessBoard({
           <strong>Ply {position?.ply ?? 0}</strong>
         </div>
       </div>
-      <div className="board" aria-label="Chess board">
-        {squares.map((square, index) => (
-          <div
-            key={square.square}
-            className={`square ${(Math.floor(index / 8) + index) % 2 ? 'dark' : 'light'} ${lastSquares.has(square.square) ? 'last' : ''}`}
-          >
-            <span className="coord">{square.square}</span>
-            <span className={`piece ${square.color || ''}`}>{square.piece}</span>
-          </div>
-        ))}
+      <div className="board-with-bar">
+        <EvalBar evalCp={evalCp} isFlipped={isFlipped} />
+        <div className="board" aria-label="Chess board">
+        {squares.map((square, index) => {
+          const classes = [
+            'square',
+            (Math.floor(index / 8) + index) % 2 ? 'dark' : 'light',
+            lastSquares.has(square.square) ? 'last' : '',
+            selectedSquare === square.square ? 'selected' : '',
+            legalDestinations.has(square.square) ? (square.piece ? 'legal-capture' : 'legal-move') : '',
+            isInteractive ? 'interactive' : '',
+          ].filter(Boolean).join(' ')
+          return (
+            <div
+              key={square.square}
+              className={classes}
+              onClick={() => handleSquareClick(square.square)}
+            >
+              <span className="coord">{square.square}</span>
+              <span className={`piece ${square.color || ''}`}>{square.piece}</span>
+            </div>
+          )
+        })}
+        </div>
       </div>
       <div className="material-difference" aria-label="Material difference">
         <span>White material {formatMaterial(material.white)}</span>
@@ -67,6 +119,40 @@ function ChessBoard({
         <button type="button" onClick={() => onSelectPly(Math.min(movesLength, selectedPly + 1))} disabled={selectedPly >= movesLength}>→</button>
       </div>
     </section>
+  )
+}
+
+function EvalBar({ evalCp, isFlipped }) {
+  const hasEval = evalCp !== null && evalCp !== undefined
+  const isMate = hasEval && Math.abs(evalCp) > 50000
+
+  let whitePct = 50
+  let label = ''
+  if (isMate) {
+    whitePct = evalCp > 0 ? 100 : 0
+    const mateMoves = Math.max(1, Math.round((100000 - Math.abs(evalCp)) / 100))
+    label = `${evalCp > 0 ? '+' : '-'}M${mateMoves}`
+  } else if (hasEval) {
+    whitePct = 50 + 50 * Math.tanh(evalCp / 400)
+    const pawns = (evalCp / 100).toFixed(1)
+    label = evalCp > 0 ? `+${pawns}` : pawns
+  }
+  const blackPct = 100 - whitePct
+  const labelOnTop = isFlipped ? evalCp >= 0 : evalCp < 0
+  // Order children top→bottom: when isFlipped, white is on top
+  const segments = isFlipped
+    ? [{ side: 'white', pct: whitePct }, { side: 'black', pct: blackPct }]
+    : [{ side: 'black', pct: blackPct }, { side: 'white', pct: whitePct }]
+
+  return (
+    <div className="eval-bar" aria-label="Engine evaluation">
+      {segments.map((s) => (
+        <div key={s.side} className={`eval-bar-segment ${s.side}`} style={{ height: `${s.pct}%` }} />
+      ))}
+      {hasEval && (
+        <span className={`eval-bar-label ${labelOnTop ? 'top' : 'bottom'}`}>{label}</span>
+      )}
+    </div>
   )
 }
 

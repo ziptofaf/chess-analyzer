@@ -6,10 +6,13 @@ import ImpactMoves from './components/ImpactMoves'
 import MoveBrowser from './components/MoveBrowser'
 import PgnImporter from './components/PgnImporter'
 import PositionImporter from './components/PositionImporter'
-import { analyzeGame, analyzePosition } from './lib/analysis'
+import { analyzeGame, analyzePosition, buildMoveRecord } from './lib/analysis'
 import { boardFromFen, linePositionsFromUci, parsePgn } from './lib/chessGame'
 import { recognizeChessPosition } from './lib/chessVision'
+import { StockfishClient } from './lib/stockfishClient'
 import './App.css'
+
+const LIVE_ANALYSIS_DEPTH = 12
 
 const SAMPLE_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7'
 const DECISIVE_CP = 700
@@ -38,7 +41,19 @@ function App() {
   const [visionStatus, setVisionStatus] = useState('')
   const [isRecognizing, setIsRecognizing] = useState(false)
   const [isPgnImporterOpen, setIsPgnImporterOpen] = useState(true)
+  const [liveMoves, setLiveMoves] = useState([])
+  const [liveFen, setLiveFen] = useState(null)
+  const [liveAnalysisStatus, setLiveAnalysisStatus] = useState('')
   const abortRef = useRef(null)
+  const liveEngineRef = useRef(null)
+  const liveEngineQueueRef = useRef(Promise.resolve())
+  const liveAnalysisIdRef = useRef(0)
+  const liveAnalysisCacheRef = useRef(new Map())
+
+  useEffect(() => () => {
+    liveEngineRef.current?.terminate()
+    liveEngineRef.current = null
+  }, [])
 
   useEffect(() => () => {
     if (screenshotUrl) URL.revokeObjectURL(screenshotUrl)
@@ -46,10 +61,44 @@ function App() {
 
   const analysisByPly = useMemo(() => Object.fromEntries(analysis.moves.map((entry) => [entry.ply, entry])), [analysis])
   const impactMoves = useMemo(() => getImpactMoves(game?.moves || [], analysis.moves), [game, analysis.moves])
-  const selectedMove = game?.moves.find((move) => move.ply === selectedPly) || null
-  const selectedPosition = positionGame?.positions[0] || game?.positions[selectedPly] || null
-  const selectedAnalysis = selectedMove ? analysisByPly[selectedMove.ply] : null
+  const lastLiveMove = liveMoves.length > 0 ? liveMoves[liveMoves.length - 1] : null
+  const pgnSelectedMove = game?.moves.find((move) => move.ply === selectedPly) || null
+  const selectedMove = lastLiveMove || pgnSelectedMove
+  const baselinePosition = positionGame?.positions[0] || game?.positions[selectedPly] || null
+  const livePosition = useMemo(() => {
+    if (!liveFen) return null
+    return {
+      ply: liveMoves.length,
+      fen: liveFen,
+      board: boardFromFen(liveFen),
+      lastMove: lastLiveMove ? { from: lastLiveMove.from, to: lastLiveMove.to } : null,
+    }
+  }, [liveFen, liveMoves, lastLiveMove])
+  const selectedPosition = livePosition || baselinePosition
+  const selectedAnalysis = lastLiveMove
+    ? lastLiveMove.analysis
+    : pgnSelectedMove ? analysisByPly[pgnSelectedMove.ply] : null
   const previewPosition = lineReplay?.positions[lineReplay.currentPly] || null
+  const boardEvalCp = useMemo(() => {
+    if (selectedAnalysis?.evalAfterCp !== undefined && selectedAnalysis?.evalAfterCp !== null) {
+      return selectedAnalysis.evalAfterCp
+    }
+    const fen = selectedPosition?.fen
+    const source = livePosition ? null : positionAnalysis
+    const line = source?.lines?.[0]
+    if (line && fen) {
+      const stm = fen.split(' ')[1] || 'w'
+      const flip = stm === 'b' ? -1 : 1
+      if (line.mate !== null && line.mate !== undefined) {
+        const mateForWhite = stm === 'w' ? line.mate : -line.mate
+        return mateForWhite >= 0
+          ? 100000 - Math.min(Math.abs(line.mate), 100) * 100
+          : -(100000 - Math.min(Math.abs(line.mate), 100) * 100)
+      }
+      return (line.scoreCp ?? 0) * flip
+    }
+    return null
+  }, [selectedAnalysis, livePosition, positionAnalysis, selectedPosition?.fen])
 
   useEffect(() => {
     if (!lineReplay?.isPlaying || lineReplay.currentPly >= lineReplay.positions.length - 1) return undefined
@@ -76,6 +125,7 @@ function App() {
       setAnalysis({ moves: [], accuracy: initialAccuracy })
       setProgress({ completed: 0, total: 0 })
       setError('')
+      resetExploration()
       return parsed
     } catch (parseError) {
       setGame(null)
@@ -86,6 +136,7 @@ function App() {
       setAnalysis({ moves: [], accuracy: initialAccuracy })
       setProgress({ completed: 0, total: 0 })
       setError(parseError.message)
+      resetExploration()
       return null
     }
   }
@@ -108,6 +159,7 @@ function App() {
       setPositionAnalysis(null)
       setProgress({ completed: 0, total: 0 })
       setError('')
+      resetExploration()
       return fen
     } catch (fenError) {
       setError(fenError.message || 'The FEN could not be parsed.')
@@ -204,9 +256,115 @@ function App() {
     setIsAnalyzing(false)
   }
 
+  async function ensureLiveEngine() {
+    if (liveEngineRef.current) return liveEngineRef.current
+    setLiveAnalysisStatus('Starting Stockfish…')
+    const client = new StockfishClient()
+    try {
+      await client.init()
+    } catch (initError) {
+      client.terminate()
+      throw initError
+    }
+    liveEngineRef.current = client
+    setLiveAnalysisStatus('')
+    return client
+  }
+
+  function getCachedAnalysis(fen) {
+    return liveAnalysisCacheRef.current.get(fen) || null
+  }
+
+  function setCachedAnalysis(fen, result) {
+    liveAnalysisCacheRef.current.set(fen, result)
+  }
+
+  function enqueueLiveAnalysis(task) {
+    const id = ++liveAnalysisIdRef.current
+    liveEngineQueueRef.current = liveEngineQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        if (id !== liveAnalysisIdRef.current) return
+        try {
+          const engine = await ensureLiveEngine()
+          if (id !== liveAnalysisIdRef.current) return
+          await task(engine, () => id === liveAnalysisIdRef.current)
+        } catch (engineError) {
+          if (id === liveAnalysisIdRef.current) {
+            setLiveAnalysisStatus(engineError.message || 'Stockfish analysis failed.')
+          }
+        }
+      })
+  }
+
+  async function analyzeFen(engine, fen) {
+    const cached = getCachedAnalysis(fen)
+    if (cached) return cached
+    const result = await engine.analyzeFen(fen, { depth: LIVE_ANALYSIS_DEPTH, multiPv: 3 })
+    const stored = { ...result, fen }
+    setCachedAnalysis(fen, stored)
+    return stored
+  }
+
+  function handleBoardMove(from, to) {
+    const sourceFen = liveFen || selectedPosition?.fen
+    if (!sourceFen) return
+
+    const chess = new Chess(sourceFen)
+    const move = chess.move({ from, to, promotion: 'q' })
+    if (!move) return
+
+    const nextFen = chess.fen()
+    const fullMoveNumber = parseInt(sourceFen.split(' ')[5], 10) || 1
+    const newMove = {
+      from,
+      to,
+      san: move.san,
+      uci: `${move.from}${move.to}${move.promotion || ''}`,
+      color: move.color,
+      moveNumber: fullMoveNumber,
+      fenBefore: sourceFen,
+      fenAfter: nextFen,
+      ply: liveMoves.length + 1,
+      analysis: null,
+    }
+
+    setLiveFen(nextFen)
+    setLiveMoves((moves) => [...moves, newMove])
+
+    enqueueLiveAnalysis(async (engine, stillFresh) => {
+      const before = await analyzeFen(engine, sourceFen)
+      if (!stillFresh()) return
+      const after = await analyzeFen(engine, nextFen)
+      if (!stillFresh()) return
+      const record = buildMoveRecord(before, after, newMove)
+      setLiveMoves((moves) => moves.map((m) => (m.ply === newMove.ply ? { ...m, analysis: record } : m)))
+    })
+  }
+
+  function undoLiveMove() {
+    setLiveMoves((moves) => {
+      if (moves.length === 0) return moves
+      const next = moves.slice(0, -1)
+      const nextFen = next.length === 0 ? null : next[next.length - 1].fenAfter
+      setLiveFen(nextFen)
+      liveAnalysisIdRef.current += 1
+      return next
+    })
+  }
+
+  function resetExploration() {
+    liveAnalysisIdRef.current += 1
+    setLiveMoves([])
+    setLiveFen(null)
+    setLiveAnalysisStatus('')
+    liveAnalysisCacheRef.current.clear()
+  }
+
   function selectGamePly(ply) {
     setSelectedPly(ply)
     setLineReplay(null)
+    resetExploration()
   }
 
   function playEngineLine(line, sourceFen, label) {
@@ -269,19 +427,36 @@ function App() {
       <section className="workspace">
         <div className="board-column">
           {selectedPosition ? (
-            <ChessBoard
-              position={previewPosition || selectedPosition}
-              movesLength={game?.moves.length || 0}
-              selectedPly={selectedPly}
-              isFlipped={isBoardFlipped}
-              lineReplay={lineReplay}
-              onFlip={() => setIsBoardFlipped((flipped) => !flipped)}
-              onSelectPly={selectGamePly}
-              onCloseLineReplay={() => setLineReplay(null)}
-              onPlayLineReplay={() => setLineReplay((current) => current ? { ...current, isPlaying: true } : null)}
-              onPauseLineReplay={() => setLineReplay((current) => current ? { ...current, isPlaying: false } : null)}
-              onStepLineReplay={stepLineReplay}
-            />
+            <>
+              <ChessBoard
+                position={previewPosition || selectedPosition}
+                movesLength={game?.moves.length || 0}
+                selectedPly={selectedPly}
+                isFlipped={isBoardFlipped}
+                lineReplay={lineReplay}
+                evalCp={boardEvalCp}
+                onFlip={() => setIsBoardFlipped((flipped) => !flipped)}
+                onSelectPly={selectGamePly}
+                onCloseLineReplay={() => setLineReplay(null)}
+                onPlayLineReplay={() => setLineReplay((current) => current ? { ...current, isPlaying: true } : null)}
+                onPauseLineReplay={() => setLineReplay((current) => current ? { ...current, isPlaying: false } : null)}
+                onStepLineReplay={stepLineReplay}
+                onMove={lineReplay ? undefined : handleBoardMove}
+              />
+              {(liveMoves.length > 0 || liveAnalysisStatus) && (
+                <div className="card exploration-bar">
+                  <div className="exploration-info">
+                    <strong>Exploring</strong>
+                    <span>{liveMoves.length === 0 ? 'no moves yet' : liveMoves.map((m) => m.san).join(' ')}</span>
+                    {liveAnalysisStatus && <small>{liveAnalysisStatus}</small>}
+                  </div>
+                  <div className="exploration-actions">
+                    <button type="button" onClick={undoLiveMove} disabled={liveMoves.length === 0}>Undo</button>
+                    <button type="button" onClick={resetExploration} disabled={liveMoves.length === 0}>Reset</button>
+                  </div>
+                </div>
+              )}
+            </>
           ) : <div className="card empty-board">Load a PGN or screenshot position to show the board.</div>}
           {game && (
             <MoveBrowser
@@ -296,10 +471,10 @@ function App() {
           game={game}
           selectedMove={selectedMove}
           selectedAnalysis={selectedAnalysis}
-          positionAnalysis={positionAnalysis}
-          positionFen={positionGame?.positions[0]?.fen || ''}
+          positionAnalysis={livePosition ? null : positionAnalysis}
+          positionFen={livePosition?.fen || positionGame?.positions[0]?.fen || ''}
           accuracy={analysis.accuracy}
-          isAnalyzing={isAnalyzing}
+          isAnalyzing={isAnalyzing || (lastLiveMove && !lastLiveMove.analysis)}
           onPlayEngineLine={playEngineLine}
         />
       </section>
