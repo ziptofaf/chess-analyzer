@@ -1,6 +1,12 @@
-import stockfishSingleUrl from 'stockfish/bin/stockfish-18-lite-single.js?url'
-import stockfishThreadedUrl from 'stockfish/bin/stockfish-18-lite.js?url'
 import { moveUciToSan, pvUciToSan } from './chessGame'
+
+// The Stockfish JS loaders expect a sibling file literally named
+// `stockfish.wasm`. scripts/copy-stockfish.sh copies each loader into its
+// own directory with the matching wasm renamed; we point the Worker at
+// those static URLs (served by Vite in dev, by the static host in prod).
+const BASE = import.meta.env.BASE_URL || '/'
+const stockfishSingleUrl = `${BASE}stockfish/single/stockfish.js`
+const stockfishThreadedUrl = `${BASE}stockfish/threaded/stockfish.js`
 
 const ENGINE_THREADS = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))
 const STARTUP_TIMEOUT_MS = 8000

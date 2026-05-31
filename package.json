@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "bash scripts/copy-stockfish.sh",
+    "prebuild": "bash scripts/copy-stockfish.sh",
+    "prepreview": "bash scripts/copy-stockfish.sh",
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",

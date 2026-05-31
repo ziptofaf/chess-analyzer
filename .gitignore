@@ -51,3 +51,6 @@ Thumbs.db
 # Misc
 *.tgz
 .eslintcache
+
+# Copied at build time from node_modules/stockfish/bin by scripts/copy-stockfish.sh
+public/stockfish
