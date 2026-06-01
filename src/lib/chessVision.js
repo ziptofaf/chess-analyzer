@@ -6,17 +6,21 @@
 //   2. Crop and resize the board to BOARD_PX x BOARD_PX, slice into 64 tiles.
 //   3. For each tile, build a foreground mask of "non-board" pixels.
 //      - Empty if foreground area is below a threshold.
-//      - Otherwise, average foreground brightness picks white vs black.
+//      - Otherwise, median foreground brightness picks white vs black.
 //      - The mask is matched against bundled chess.com Neo piece silhouettes
 //        with IoU; best match wins.
-//   4. Detect orientation by king positions; rotate placement 180° if flipped.
+//   4. Detect orientation from the bottom-left file label; rotate 180° if flipped.
 
 const TILE_PX = 64
 const BOARD_PX = TILE_PX * 8
-const EMPTY_FOREGROUND_THRESHOLD = 0.04
-const LIGHT_PIXEL_BRIGHTNESS = 180
-const DARK_PIXEL_BRIGHTNESS = 80
-const WHITE_LIGHT_RATIO_THRESHOLD = 0.4
+// Empty squares carry up to ~7% "foreground" from anti-aliased gridlines on
+// lower-resolution screenshots, while the smallest real piece fills ~21%.
+// The threshold sits in that gap so gridline noise never reads as a piece.
+const EMPTY_FOREGROUND_THRESHOLD = 0.12
+// White vs black: the median brightness of a tile's foreground pixels.
+// White pieces sit ≥190 across themes/resolutions, black pieces ≤135; the
+// median ignores thin anti-aliased outlines that skew the mean.
+const WHITE_MEDIAN_BRIGHTNESS = 150
 
 const PIECE_SETS = {
   chesscom: {
@@ -257,9 +261,7 @@ function placementFromTiles(classifications) {
 
 function classifyTile(tile, templates) {
   const mask = new Uint8Array(TILE_PX * TILE_PX)
-  let area = 0
-  let lightCount = 0
-  let darkCount = 0
+  const foregroundBrightness = []
   let highlightCount = 0
 
   for (let i = 0; i < mask.length; i += 1) {
@@ -269,19 +271,18 @@ function classifyTile(tile, templates) {
     if (isHighlightColor(r, g, b)) highlightCount += 1
     if (!isBoardColor(r, g, b)) {
       mask[i] = 1
-      area += 1
-      const brightness = (r + g + b) / 3
-      if (brightness >= LIGHT_PIXEL_BRIGHTNESS) lightCount += 1
-      else if (brightness <= DARK_PIXEL_BRIGHTNESS) darkCount += 1
+      foregroundBrightness.push((r + g + b) / 3)
     }
   }
 
   const highlighted = highlightCount >= TILE_PX * TILE_PX * 0.25
 
-  if (area < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) return { piece: '1', highlighted }
+  if (foregroundBrightness.length < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) {
+    return { piece: '1', highlighted }
+  }
 
-  const lightRatio = lightCount / (lightCount + darkCount || 1)
-  const candidates = lightRatio >= WHITE_LIGHT_RATIO_THRESHOLD ? 'KQRBNP' : 'kqrbnp'
+  const median = medianOf(foregroundBrightness)
+  const candidates = median >= WHITE_MEDIAN_BRIGHTNESS ? 'KQRBNP' : 'kqrbnp'
 
   let bestPiece = candidates[0]
   let bestScore = -1
@@ -305,6 +306,11 @@ function computeIoU(a, b) {
     if (a[i] && b[i]) inter += 1
   }
   return union === 0 ? 0 : inter / union
+}
+
+function medianOf(values) {
+  const sorted = values.slice().sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
 }
 
 // --- Orientation -----------------------------------------------------------

@@ -9,10 +9,8 @@ import { Resvg } from '@resvg/resvg-js'
 
 const TILE_PX = 64
 const BOARD_PX = TILE_PX * 8
-const EMPTY_FOREGROUND_THRESHOLD = 0.04
-const LIGHT_PIXEL_BRIGHTNESS = 180
-const DARK_PIXEL_BRIGHTNESS = 80
-const WHITE_LIGHT_RATIO_THRESHOLD = 0.4
+const EMPTY_FOREGROUND_THRESHOLD = 0.12
+const WHITE_MEDIAN_BRIGHTNESS = 150
 
 const PIECE_SETS = {
   chesscom: {
@@ -195,9 +193,7 @@ function loadTemplatesForTheme(root, theme) {
 
 function classifyTile(tileData, templates) {
   const mask = new Uint8Array(TILE_PX * TILE_PX)
-  let area = 0
-  let lightCount = 0
-  let darkCount = 0
+  const foregroundBrightness = []
   let highlightCount = 0
   for (let i = 0; i < mask.length; i += 1) {
     const r = tileData[i * 4]
@@ -206,19 +202,18 @@ function classifyTile(tileData, templates) {
     if (isHighlightColor(r, g, b)) highlightCount += 1
     if (!isBoardColor(r, g, b)) {
       mask[i] = 1
-      area += 1
-      const brightness = (r + g + b) / 3
-      if (brightness >= LIGHT_PIXEL_BRIGHTNESS) lightCount += 1
-      else if (brightness <= DARK_PIXEL_BRIGHTNESS) darkCount += 1
+      foregroundBrightness.push((r + g + b) / 3)
     }
   }
 
+  const area = foregroundBrightness.length
   const highlighted = highlightCount >= TILE_PX * TILE_PX * 0.25
 
-  if (area < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) return { piece: '1', area, brightness: 0, scores: {}, highlighted }
+  if (area < TILE_PX * TILE_PX * EMPTY_FOREGROUND_THRESHOLD) return { piece: '1', area, median: 0, scores: {}, highlighted }
 
-  const lightRatio = lightCount / (lightCount + darkCount || 1)
-  const candidates = lightRatio >= WHITE_LIGHT_RATIO_THRESHOLD ? 'KQRBNP' : 'kqrbnp'
+  const sorted = foregroundBrightness.slice().sort((a, b) => a - b)
+  const median = sorted[Math.floor(sorted.length / 2)]
+  const candidates = median >= WHITE_MEDIAN_BRIGHTNESS ? 'KQRBNP' : 'kqrbnp'
   let best = candidates[0]
   let bestScore = -1
   const scores = {}
@@ -236,7 +231,7 @@ function classifyTile(tileData, templates) {
       best = piece
     }
   }
-  return { piece: best, area, lightRatio, scores, highlighted }
+  return { piece: best, area, median, scores, highlighted }
 }
 
 function classifyBoard(boardData, templates) {
@@ -335,3 +330,4 @@ runCase('ss1.png (chess.com, white at bottom)', 'images/ss1.png', EXPECTED_SS1, 
 runCase('ss2.png (chess.com, flipped)', 'images/ss2.png', EXPECTED_SS2, true)
 runCase('ss3.png (lichess, flipped)', 'images/ss3.png', EXPECTED_SS3, true)
 runCase('ss4.png (lichess, normal)', 'images/ss4.png', null, false)
+runCase('ss5.png (chess.com, flipped)', 'images/ss5.png', null, true)
