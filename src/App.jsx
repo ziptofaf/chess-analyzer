@@ -2,13 +2,25 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import AnalysisPanel from './components/AnalysisPanel'
 import ChessBoard from './components/ChessBoard'
+import GameLibrary from './components/GameLibrary'
 import ImpactMoves from './components/ImpactMoves'
 import MoveBrowser from './components/MoveBrowser'
 import PgnImporter from './components/PgnImporter'
 import PositionImporter from './components/PositionImporter'
+import StatsPanel from './components/StatsPanel'
 import { analyzeGame, analyzePosition, buildMoveRecord } from './lib/analysis'
 import { boardFromFen, linePositionsFromUci, parsePgn } from './lib/chessGame'
 import { recognizeChessPosition } from './lib/chessVision'
+import {
+  backfillOpenings,
+  deleteGame,
+  isLibraryWorthy,
+  listGames,
+  patchGame,
+  recordFromParsed,
+  upsertGame,
+} from './lib/gameStore'
+import { rankPlayers } from './lib/stats'
 import { StockfishClient } from './lib/stockfishClient'
 import './App.css'
 
@@ -23,6 +35,7 @@ const LINE_REPLAY_INTERVAL_MS = 900
 const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
 const initialAccuracy = { white: null, black: null }
+const PLAYER_STORAGE_KEY = 'chess-analyzer:player'
 
 function App() {
   const [pgn, setPgn] = useState(SAMPLE_PGN)
@@ -41,6 +54,11 @@ function App() {
   const [visionStatus, setVisionStatus] = useState('')
   const [isRecognizing, setIsRecognizing] = useState(false)
   const [isPgnImporterOpen, setIsPgnImporterOpen] = useState(true)
+  const [libraryGames, setLibraryGames] = useState([])
+  const [isLibraryOpen, setIsLibraryOpen] = useState(false)
+  const [isStatsOpen, setIsStatsOpen] = useState(false)
+  const [statsPlayer, setStatsPlayer] = useState(() => localStorage.getItem(PLAYER_STORAGE_KEY) || '')
+  const [currentGameId, setCurrentGameId] = useState(null)
   const [liveMoves, setLiveMoves] = useState([])
   const [liveFen, setLiveFen] = useState(null)
   const [liveAnalysisStatus, setLiveAnalysisStatus] = useState('')
@@ -58,6 +76,31 @@ function App() {
   useEffect(() => () => {
     if (screenshotUrl) URL.revokeObjectURL(screenshotUrl)
   }, [screenshotUrl])
+
+  useEffect(() => {
+    backfillOpenings()
+      .catch(() => {})
+      .finally(refreshLibrary)
+  }, [])
+
+  function refreshLibrary() {
+    listGames()
+      .then((games) => {
+        setLibraryGames(games)
+        // Default the stats perspective to the most frequent player (likely you).
+        setStatsPlayer((current) => {
+          if (current && games.some((g) => g.white === current || g.black === current)) return current
+          return rankPlayers(games)[0]?.name || ''
+        })
+      })
+      .catch(() => {})
+  }
+
+  function changeStatsPlayer(name) {
+    setStatsPlayer(name)
+    if (name) localStorage.setItem(PLAYER_STORAGE_KEY, name)
+    else localStorage.removeItem(PLAYER_STORAGE_KEY)
+  }
 
   const analysisByPly = useMemo(() => Object.fromEntries(analysis.moves.map((entry) => [entry.ply, entry])), [analysis])
   const impactMoves = useMemo(() => getImpactMoves(game?.moves || [], analysis.moves), [game, analysis.moves])
@@ -114,9 +157,9 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [lineReplay])
 
-  function loadGame() {
+  function loadGame(pgnText = pgn) {
     try {
-      const parsed = parsePgn(pgn)
+      const parsed = parsePgn(pgnText)
       setGame(parsed)
       setSelectedPly(0)
       setLineReplay(null)
@@ -126,9 +169,11 @@ function App() {
       setProgress({ completed: 0, total: 0 })
       setError('')
       resetExploration()
+      saveToLibrary(pgnText, parsed)
       return parsed
     } catch (parseError) {
       setGame(null)
+      setCurrentGameId(null)
       setSelectedPly(0)
       setLineReplay(null)
       setPositionGame(null)
@@ -139,6 +184,36 @@ function App() {
       resetExploration()
       return null
     }
+  }
+
+  function saveToLibrary(pgnText, parsed) {
+    if (!isLibraryWorthy(parsed.headers || {})) {
+      setCurrentGameId(null)
+      return
+    }
+    const record = recordFromParsed(pgnText, parsed)
+    setCurrentGameId(record.id)
+    upsertGame(record)
+      .then(refreshLibrary)
+      .catch(() => {})
+  }
+
+  function openLibraryGame(record) {
+    setPgn(record.pgn)
+    const parsed = loadGame(record.pgn)
+    if (parsed) {
+      setIsLibraryOpen(false)
+      setIsPgnImporterOpen(false)
+    }
+  }
+
+  function deleteLibraryGame(id) {
+    deleteGame(id)
+      .then(() => {
+        if (id === currentGameId) setCurrentGameId(null)
+        refreshLibrary()
+      })
+      .catch(() => {})
   }
 
   function loadPosition() {
@@ -214,6 +289,11 @@ function App() {
       })
       setAnalysis(result)
       setIsPgnImporterOpen(false)
+      if (currentGameId) {
+        patchGame(currentGameId, { accuracy: result.accuracy })
+          .then(refreshLibrary)
+          .catch(() => {})
+      }
     } catch (analysisError) {
       if (analysisError.name !== 'AbortError') {
         setError(analysisError.message || 'Stockfish analysis failed.')
@@ -409,6 +489,22 @@ function App() {
         onParse={loadGame}
         onAnalyze={runAnalysis}
         onCancel={cancelAnalysis}
+      />
+
+      <GameLibrary
+        games={libraryGames}
+        isOpen={isLibraryOpen}
+        onToggle={setIsLibraryOpen}
+        onOpen={openLibraryGame}
+        onDelete={deleteLibraryGame}
+      />
+
+      <StatsPanel
+        games={libraryGames}
+        player={statsPlayer}
+        onPlayerChange={changeStatsPlayer}
+        isOpen={isStatsOpen}
+        onToggle={setIsStatsOpen}
       />
 
       <PositionImporter

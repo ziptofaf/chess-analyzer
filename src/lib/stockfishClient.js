@@ -8,6 +8,11 @@ const BASE = import.meta.env.BASE_URL || '/'
 const stockfishSingleUrl = `${BASE}stockfish/single/stockfish.js`
 const stockfishThreadedUrl = `${BASE}stockfish/threaded/stockfish.js`
 
+// Capped low on purpose. This app runs many SHORT, fixed-depth searches
+// (one per move). Stockfish's Lazy SMP helps deep/fixed-time searches but
+// adds per-search thread-sync overhead and extra node-widening that actively
+// hurts short fixed-depth ones — more threads measured SLOWER here. 4 is the
+// empirical sweet spot; raising it regresses total game-analysis time.
 const ENGINE_THREADS = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))
 const STARTUP_TIMEOUT_MS = 8000
 
