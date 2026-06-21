@@ -13,18 +13,22 @@ import { boardFromFen, linePositionsFromUci, parsePgn } from './lib/chessGame'
 import { recognizeChessPosition } from './lib/chessVision'
 import {
   backfillOpenings,
+  clearAnalyses,
   deleteGame,
+  estimateStorage,
   isLibraryWorthy,
   listGames,
   patchGame,
   recordFromParsed,
   upsertGame,
 } from './lib/gameStore'
+import { setMuted, soundForMove } from './lib/sounds'
 import { rankPlayers } from './lib/stats'
 import { StockfishClient } from './lib/stockfishClient'
 import './App.css'
 
 const LIVE_ANALYSIS_DEPTH = 12
+const GAME_ANALYSIS_DEPTH = 15
 
 const SAMPLE_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7'
 const DECISIVE_CP = 700
@@ -36,6 +40,7 @@ const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
 const initialAccuracy = { white: null, black: null }
 const PLAYER_STORAGE_KEY = 'chess-analyzer:player'
+const SOUND_STORAGE_KEY = 'chess-analyzer:sound'
 
 function App() {
   const [pgn, setPgn] = useState(SAMPLE_PGN)
@@ -58,6 +63,8 @@ function App() {
   const [isLibraryOpen, setIsLibraryOpen] = useState(false)
   const [isStatsOpen, setIsStatsOpen] = useState(false)
   const [statsPlayer, setStatsPlayer] = useState(() => localStorage.getItem(PLAYER_STORAGE_KEY) || '')
+  const [storage, setStorage] = useState(null)
+  const [soundOn, setSoundOn] = useState(() => localStorage.getItem(SOUND_STORAGE_KEY) !== 'off')
   const [currentGameId, setCurrentGameId] = useState(null)
   const [liveMoves, setLiveMoves] = useState([])
   const [liveFen, setLiveFen] = useState(null)
@@ -83,6 +90,18 @@ function App() {
       .finally(refreshLibrary)
   }, [])
 
+  useEffect(() => {
+    setMuted(!soundOn)
+  }, [soundOn])
+
+  function toggleSound() {
+    setSoundOn((on) => {
+      const next = !on
+      localStorage.setItem(SOUND_STORAGE_KEY, next ? 'on' : 'off')
+      return next
+    })
+  }
+
   function refreshLibrary() {
     listGames()
       .then((games) => {
@@ -94,6 +113,7 @@ function App() {
         })
       })
       .catch(() => {})
+    estimateStorage().then(setStorage).catch(() => {})
   }
 
   function changeStatsPlayer(name) {
@@ -101,6 +121,20 @@ function App() {
     if (name) localStorage.setItem(PLAYER_STORAGE_KEY, name)
     else localStorage.removeItem(PLAYER_STORAGE_KEY)
   }
+
+  function clearCachedAnalyses() {
+    const analyzed = libraryGames.filter((g) => g.analysis?.moves?.length).length
+    if (analyzed === 0) return
+    const ok = window.confirm(`Clear cached Stockfish analysis from ${analyzed} game${analyzed === 1 ? '' : 's'}? The games stay; you can re-analyze any time.`)
+    if (!ok) return
+    clearAnalyses().then(refreshLibrary).catch(() => {})
+  }
+
+  const analyzedCount = useMemo(() => libraryGames.filter((g) => g.analysis?.moves?.length).length, [libraryGames])
+  const analysisBytes = useMemo(
+    () => libraryGames.reduce((sum, g) => (g.analysis ? sum + new Blob([JSON.stringify(g.analysis)]).size : sum), 0),
+    [libraryGames],
+  )
 
   const analysisByPly = useMemo(() => Object.fromEntries(analysis.moves.map((entry) => [entry.ply, entry])), [analysis])
   const impactMoves = useMemo(() => getImpactMoves(game?.moves || [], analysis.moves), [game, analysis.moves])
@@ -147,19 +181,22 @@ function App() {
     if (!lineReplay?.isPlaying || lineReplay.currentPly >= lineReplay.positions.length - 1) return undefined
 
     const timeout = window.setTimeout(() => {
+      const nextPly = Math.min(lineReplay.positions.length - 1, lineReplay.currentPly + 1)
+      soundForMove(lineReplay.positions[nextPly]?.san)
       setLineReplay((current) => {
         if (!current) return null
-        const nextPly = Math.min(current.positions.length - 1, current.currentPly + 1)
-        return { ...current, currentPly: nextPly, isPlaying: nextPly < current.positions.length - 1 }
+        const ply = Math.min(current.positions.length - 1, current.currentPly + 1)
+        return { ...current, currentPly: ply, isPlaying: ply < current.positions.length - 1 }
       })
     }, LINE_REPLAY_INTERVAL_MS)
 
     return () => window.clearTimeout(timeout)
   }, [lineReplay])
 
-  function loadGame(pgnText = pgn) {
+  function loadGame(pgnText) {
+    const source = typeof pgnText === 'string' ? pgnText : pgn
     try {
-      const parsed = parsePgn(pgnText)
+      const parsed = parsePgn(source)
       setGame(parsed)
       setSelectedPly(0)
       setLineReplay(null)
@@ -169,7 +206,7 @@ function App() {
       setProgress({ completed: 0, total: 0 })
       setError('')
       resetExploration()
-      saveToLibrary(pgnText, parsed)
+      saveToLibrary(source, parsed)
       return parsed
     } catch (parseError) {
       setGame(null)
@@ -201,9 +238,17 @@ function App() {
   function openLibraryGame(record) {
     setPgn(record.pgn)
     const parsed = loadGame(record.pgn)
-    if (parsed) {
-      setIsLibraryOpen(false)
-      setIsPgnImporterOpen(false)
+    if (!parsed) return
+
+    setIsLibraryOpen(false)
+    setIsPgnImporterOpen(false)
+
+    // Restore cached analysis if present. loadGame() just reset it, so this runs
+    // after. Older records may carry only an accuracy summary (no per-move data).
+    if (record.analysis?.moves?.length) {
+      setAnalysis({ moves: record.analysis.moves, accuracy: record.analysis.accuracy || record.accuracy || initialAccuracy })
+    } else if (record.accuracy && (record.accuracy.white != null || record.accuracy.black != null)) {
+      setAnalysis({ moves: [], accuracy: record.accuracy })
     }
   }
 
@@ -283,14 +328,18 @@ function App() {
 
     try {
       const result = await analyzeGame(parsed, {
-        depth: 15,
+        depth: GAME_ANALYSIS_DEPTH,
         signal: abortRef.current.signal,
         onProgress: setProgress,
       })
       setAnalysis(result)
       setIsPgnImporterOpen(false)
       if (currentGameId) {
-        patchGame(currentGameId, { accuracy: result.accuracy })
+        // Cache the full analysis so reopening this game is instant (no re-run).
+        patchGame(currentGameId, {
+          accuracy: result.accuracy,
+          analysis: { moves: result.moves, accuracy: result.accuracy, depth: GAME_ANALYSIS_DEPTH, analyzedAt: Date.now() },
+        })
           .then(refreshLibrary)
           .catch(() => {})
       }
@@ -394,6 +443,7 @@ function App() {
     const move = chess.move({ from, to, promotion: 'q' })
     if (!move) return
 
+    soundForMove(move.san)
     const nextFen = chess.fen()
     const fullMoveNumber = parseInt(sourceFen.split(' ')[5], 10) || 1
     const newMove = {
@@ -442,6 +492,10 @@ function App() {
   }
 
   function selectGamePly(ply) {
+    // Cue the move you're navigating to (skip ply 0 — the starting position).
+    if (ply >= 1 && ply !== selectedPly) {
+      soundForMove(game?.moves.find((move) => move.ply === ply)?.san)
+    }
     setSelectedPly(ply)
     setLineReplay(null)
     resetExploration()
@@ -463,6 +517,10 @@ function App() {
   }
 
   function stepLineReplay(delta) {
+    if (lineReplay && delta > 0) {
+      const target = Math.min(lineReplay.positions.length - 1, lineReplay.currentPly + delta)
+      if (target !== lineReplay.currentPly) soundForMove(lineReplay.positions[target]?.san)
+    }
     setLineReplay((current) => current ? {
       ...current,
       currentPly: Math.max(0, Math.min(current.positions.length - 1, current.currentPly + delta)),
@@ -486,7 +544,7 @@ function App() {
         isOpen={isPgnImporterOpen}
         onToggle={setIsPgnImporterOpen}
         onPgnChange={setPgn}
-        onParse={loadGame}
+        onParse={() => loadGame()}
         onAnalyze={runAnalysis}
         onCancel={cancelAnalysis}
       />
@@ -584,8 +642,29 @@ function App() {
         />
       )}
 
+      <footer className="app-footer">
+        <span>{libraryGames.length} game{libraryGames.length === 1 ? '' : 's'} in library · {analyzedCount} analyzed</span>
+        <span>Cached analysis ≈ {formatBytes(analysisBytes)}</span>
+        {storage && <span>Site storage used: {formatBytes(storage.usage)}{storage.quota ? ` of ${formatBytes(storage.quota)}` : ''}</span>}
+        <button type="button" className="footer-sound" onClick={toggleSound} aria-pressed={soundOn}>
+          {soundOn ? '🔊 Sound on' : '🔇 Sound off'}
+        </button>
+        {analyzedCount > 0 && (
+          <button type="button" className="footer-clear" onClick={clearCachedAnalyses}>
+            Clear cached analyses
+          </button>
+        )}
+      </footer>
     </main>
   )
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  const exp = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  const value = bytes / 1024 ** exp
+  return `${value.toFixed(value >= 10 || exp === 0 ? 0 : 1)} ${units[exp]}`
 }
 
 function getImpactMoves(moves, analysisMoves) {

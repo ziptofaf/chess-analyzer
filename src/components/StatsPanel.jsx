@@ -1,5 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { computeStats, scorePct } from '../lib/stats'
+
+const MAX_SUGGESTIONS = 8
 
 function Tally({ label, tally }) {
   const pct = scorePct(tally)
@@ -18,6 +20,20 @@ function Tally({ label, tally }) {
 
 function StatsPanel({ games, player, onPlayerChange, isOpen, onToggle }) {
   const stats = useMemo(() => computeStats(games, player), [games, player])
+  const [query, setQuery] = useState('')
+
+  // Filtered, capped suggestions — never renders the full player list, so it
+  // stays fast with thousands of distinct opponents.
+  const suggestions = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    if (!term) return []
+    return stats.players.filter((entry) => entry.name.toLowerCase().includes(term)).slice(0, MAX_SUGGESTIONS)
+  }, [stats.players, query])
+
+  function pick(name) {
+    onPlayerChange(name)
+    setQuery('')
+  }
 
   return (
     <details className="card collapsible stats" open={isOpen} onToggle={(event) => onToggle(event.currentTarget.open)}>
@@ -31,14 +47,34 @@ function StatsPanel({ games, player, onPlayerChange, isOpen, onToggle }) {
         <p className="helper-text">Save a few games with player names to see your record and openings.</p>
       ) : (
         <>
-          <label className="stat-player-picker">
-            <span>Player</span>
-            <select value={player || ''} onChange={(event) => onPlayerChange(event.target.value)}>
-              {stats.players.map((entry) => (
-                <option key={entry.name} value={entry.name}>{entry.name} ({entry.count})</option>
-              ))}
-            </select>
-          </label>
+          <div className="stat-player-picker">
+            <span className="stat-player-current">
+              Player: <strong>{player || '—'}</strong>
+            </span>
+            <div className="stat-player-search">
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Switch player…"
+              />
+              {suggestions.length > 0 && (
+                <ul className="stat-suggestions">
+                  {suggestions.map((entry) => (
+                    <li key={entry.name}>
+                      <button type="button" onClick={() => pick(entry.name)}>
+                        <span>{entry.name}</span>
+                        <span className="stat-suggestion-count">{entry.count}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {query.trim() && suggestions.length === 0 && (
+                <p className="helper-text">No players match “{query}”.</p>
+              )}
+            </div>
+          </div>
 
           {stats.perspective && (
             <>

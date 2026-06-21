@@ -118,12 +118,13 @@ export function recordFromParsed(pgnText, parsed) {
 export async function upsertGame(record, now = Date.now()) {
   const store = await tx('readwrite')
   const existing = await promisify(store.get(record.id))
+  const hasExistingAccuracy = existing?.accuracy?.white != null || existing?.accuracy?.black != null
   const merged = {
     ...record,
     savedAt: existing?.savedAt ?? now,
-    accuracy: existing?.accuracy?.white != null || existing?.accuracy?.black != null
-      ? existing.accuracy
-      : record.accuracy,
+    // Preserve any prior analysis on re-import — recordFromParsed has neither.
+    accuracy: hasExistingAccuracy ? existing.accuracy : record.accuracy,
+    ...(existing?.analysis ? { analysis: existing.analysis } : {}),
     lastOpenedAt: now,
   }
   await promisify(store.put(merged))
@@ -179,4 +180,38 @@ export async function backfillOpenings() {
   }
 
   return updated
+}
+
+// Strip the cached Stockfish analysis off every game (keeps the game + accuracy
+// summary). Returns how many were cleared. Done in one transaction.
+export async function clearAnalyses() {
+  const db = await openDb()
+  const all = await listGames()
+  const targets = all
+    .filter((game) => game.analysis)
+    // eslint-disable-next-line no-unused-vars
+    .map(({ analysis, ...rest }) => rest)
+
+  if (targets.length === 0) return 0
+
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE, 'readwrite')
+    const store = transaction.objectStore(STORE)
+    for (const record of targets) store.put(record)
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(transaction.error)
+  })
+
+  return targets.length
+}
+
+// Browser's estimate of how much storage this origin uses (mostly our IndexedDB).
+export async function estimateStorage() {
+  if (!navigator.storage?.estimate) return null
+  try {
+    const { usage, quota } = await navigator.storage.estimate()
+    return { usage: usage ?? 0, quota: quota ?? 0 }
+  } catch {
+    return null
+  }
 }

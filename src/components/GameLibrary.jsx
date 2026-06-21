@@ -104,6 +104,7 @@ function GameLibrary({ games, onOpen, onDelete, isOpen, onToggle }) {
                       {meta && <span>{meta}</span>}
                       <span>{game.moveCount} moves</span>
                       {accuracy && <span className="library-accuracy">Acc {accuracy}</span>}
+                      {game.analysis?.moves?.length > 0 && <span className="library-analyzed">⚡ analyzed</span>}
                     </span>
                   </button>
                   <button

@@ -74,6 +74,7 @@ export function linePositionsFromUci(fen, pv) {
       fen: chess.fen(),
       board: boardFromChess(chess),
       lastMove: { from: move.from, to: move.to },
+      san: move.san,
     })
   }
 
