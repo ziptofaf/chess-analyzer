@@ -1,10 +1,5 @@
 import { Chess } from 'chess.js'
 
-const PIECES = {
-  wp: '♙', wn: '♘', wb: '♗', wr: '♖', wq: '♕', wk: '♔',
-  bp: '♟', bn: '♞', bb: '♝', br: '♜', bq: '♛', bk: '♚',
-}
-
 export function parsePgn(pgn) {
   const text = pgn.trim()
 
@@ -85,7 +80,7 @@ export function boardFromChess(chess) {
   return chess.board().map((rank, rankIndex) =>
     rank.map((piece, fileIndex) => ({
       square: `${'abcdefgh'[fileIndex]}${8 - rankIndex}`,
-      piece: piece ? PIECES[`${piece.color}${piece.type}`] : '',
+      piece: piece?.type || '',
       color: piece?.color || null,
     })),
   )

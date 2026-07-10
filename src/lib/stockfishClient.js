@@ -15,6 +15,14 @@ const stockfishThreadedUrl = `${BASE}stockfish/threaded/stockfish.js`
 // empirical sweet spot; raising it regresses total game-analysis time.
 const ENGINE_THREADS = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 2) - 1))
 const STARTUP_TIMEOUT_MS = 8000
+// A single fixed-depth search can legitimately run long on sharp positions
+// (especially single-threaded), so give searches a roomier budget than startup.
+const SEARCH_TIMEOUT_MS = 20000
+// If a search still times out, recover the engine and retry shallower. Each
+// retry drops the depth by DEPTH_BACKOFF (never below MIN_SEARCH_DEPTH).
+const SEARCH_RETRIES = 2
+const DEPTH_BACKOFF = 4
+const MIN_SEARCH_DEPTH = 6
 
 export class StockfishClient {
   constructor() {
@@ -35,7 +43,22 @@ export class StockfishClient {
     await this.waitFor('readyok', () => this.send('isready'))
   }
 
-  async analyzeFen(fen, { depth = 10, multiPv = 3 } = {}) {
+  async analyzeFen(fen, { depth = 10, multiPv = 3, retries = SEARCH_RETRIES } = {}) {
+    let searchDepth = depth
+
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.runSearch(fen, searchDepth, multiPv)
+      } catch (error) {
+        // Only timeouts are retryable; real engine errors propagate immediately.
+        if (!error.isTimeout || attempt >= retries) throw error
+        await this.recover()
+        searchDepth = Math.max(MIN_SEARCH_DEPTH, searchDepth - DEPTH_BACKOFF)
+      }
+    }
+  }
+
+  runSearch(fen, depth, multiPv) {
     const lines = new Map()
 
     return this.waitFor('bestmove', () => {
@@ -45,23 +68,41 @@ export class StockfishClient {
     }, (message) => {
       const parsed = parseInfoLine(message, fen)
       if (parsed) lines.set(parsed.rank, parsed)
-    }).then(() => ({
+    }, SEARCH_TIMEOUT_MS).then(() => ({
       fen,
       depth,
       lines: Array.from(lines.values()).sort((a, b) => a.rank - b.rank).slice(0, multiPv),
     }))
   }
 
+  // After a timeout the search may still be running; stop it and wait for the
+  // engine to report ready so the next search starts from a clean state.
+  async recover() {
+    this.send('stop')
+    try {
+      await this.waitFor('readyok', () => this.send('isready'))
+    } catch {
+      // If resync itself times out the engine is likely wedged; the next
+      // search attempt (or the caller) will surface the failure.
+    }
+  }
+
   send(command) {
     this.worker?.postMessage(command)
   }
 
-  waitFor(target, start, onMessage) {
+  waitFor(target, start, onMessage, timeoutMs = STARTUP_TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
       const timeout = window.setTimeout(() => {
         cleanup()
-        reject(new Error(`Stockfish did not respond to ${target}. Try restarting the dev server so threaded-engine headers are applied.`))
-      }, STARTUP_TIMEOUT_MS)
+        // The dev-server header hint only makes sense for the startup handshake.
+        const hint = target === 'uciok' || target === 'readyok'
+          ? ' Try restarting the dev server so threaded-engine headers are applied.'
+          : ''
+        const error = new Error(`Stockfish did not respond to ${target}.${hint}`)
+        error.isTimeout = true
+        reject(error)
+      }, timeoutMs)
 
       const listener = (message) => {
         onMessage?.(message)

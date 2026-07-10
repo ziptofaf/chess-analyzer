@@ -8,6 +8,7 @@ const crossOriginIsolationHeaders = {
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: './',
   plugins: [react()],
   server: {
     headers: crossOriginIsolationHeaders,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Chess } from 'chess.js'
+import ChessPiece from './ChessPiece'
 
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 }
 
@@ -83,7 +84,7 @@ function ChessBoard({
               onClick={() => handleSquareClick(square.square)}
             >
               <span className="coord">{square.square}</span>
-              <span className={`piece ${square.color || ''}`}>{square.piece}</span>
+              {square.piece && <ChessPiece type={square.piece} color={square.color} />}
             </div>
           )
         })}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import AnalysisPanel from './components/AnalysisPanel'
 import ChessBoard from './components/ChessBoard'
+import EvaluationChart from './components/EvaluationChart'
 import GameLibrary from './components/GameLibrary'
 import ImpactMoves from './components/ImpactMoves'
 import MoveBrowser from './components/MoveBrowser'
@@ -28,7 +29,7 @@ import { StockfishClient } from './lib/stockfishClient'
 import './App.css'
 
 const LIVE_ANALYSIS_DEPTH = 12
-const GAME_ANALYSIS_DEPTH = 15
+const GAME_ANALYSIS_DEPTH = 14
 
 const SAMPLE_PGN = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7'
 const DECISIVE_CP = 700
@@ -530,12 +531,6 @@ function App() {
 
   return (
     <main className="app-shell">
-      <header className="app-header">
-        <p className="eyebrow">Browser Stockfish + PGN replay</p>
-        <h1>Chess Analyzer</h1>
-        <p>Import a PGN, replay every position, and classify moves with top Stockfish candidates.</p>
-      </header>
-
       <PgnImporter
         pgn={pgn}
         error={error}
@@ -621,16 +616,26 @@ function App() {
             />
           )}
         </div>
-        <AnalysisPanel
-          game={game}
-          selectedMove={selectedMove}
-          selectedAnalysis={selectedAnalysis}
-          positionAnalysis={livePosition ? null : positionAnalysis}
-          positionFen={livePosition?.fen || positionGame?.positions[0]?.fen || ''}
-          accuracy={analysis.accuracy}
-          isAnalyzing={isAnalyzing || (lastLiveMove && !lastLiveMove.analysis)}
-          onPlayEngineLine={playEngineLine}
-        />
+        <div className="analysis-column">
+          <AnalysisPanel
+            game={game}
+            selectedMove={selectedMove}
+            selectedAnalysis={selectedAnalysis}
+            positionAnalysis={livePosition ? null : positionAnalysis}
+            positionFen={livePosition?.fen || positionGame?.positions[0]?.fen || ''}
+            accuracy={analysis.accuracy}
+            isAnalyzing={isAnalyzing || (lastLiveMove && !lastLiveMove.analysis)}
+            onPlayEngineLine={playEngineLine}
+          />
+          {game && (
+            <EvaluationChart
+              moves={game.moves}
+              analysis={analysis.moves}
+              selectedPly={selectedPly}
+              onSelectPly={selectGamePly}
+            />
+          )}
+        </div>
       </section>
 
       {game && (

@@ -4,9 +4,9 @@ function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis,
       <p className="eyebrow">Engine report</p>
       <h2>{positionAnalysis ? 'Position analysis' : 'Move quality'}</h2>
       {!positionAnalysis && (
-        <div className="accuracy-grid">
-          <Metric label="White accuracy" value={formatAccuracy(accuracy.white)} />
-          <Metric label="Black accuracy" value={formatAccuracy(accuracy.black)} />
+        <div className="accuracy-summary">
+          <span>Accuracy</span>
+          <strong>White {formatAccuracy(accuracy.white)} · Black {formatAccuracy(accuracy.black)}</strong>
         </div>
       )}
       {positionAnalysis ? (
@@ -62,10 +62,6 @@ function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis,
       ) : <p>{game ? 'Select a move to inspect it.' : 'Load a PGN or screenshot position to begin.'}</p>}
     </section>
   )
-}
-
-function Metric({ label, value }) {
-  return <div className="metric"><span>{label}</span><strong>{value}</strong></div>
 }
 
 function formatAccuracy(value) {
