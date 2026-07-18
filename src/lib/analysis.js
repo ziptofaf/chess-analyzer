@@ -1,4 +1,5 @@
 import { sideToMove } from './chessGame'
+import { PHASES, annotatePhases } from './gamePhases'
 import { StockfishClient } from './stockfishClient'
 
 const MATE_SCORE = 100000
@@ -122,17 +123,37 @@ export async function analyzePosition(fen, { depth = 15, multiPv = 5, signal } =
 }
 
 export function calculateAccuracy(moves, analysis) {
-  const buckets = { w: [], b: [] }
+  const phaseByMove = annotatePhases(moves)
+  const overall = { w: [], b: [] }
+  const phaseBuckets = Object.fromEntries(PHASES.map((phase) => [phase, { w: [], b: [] }]))
 
   analysis.forEach((entry, index) => {
-    const color = moves[index]?.color
-    if (color) buckets[color].push(accuracyFromLoss(entry.centipawnLoss))
+    const move = moves[index]
+    if (!move?.color) return
+    overall[move.color].push(entry.centipawnLoss)
+    phaseBuckets[phaseByMove[index]]?.[move.color].push(entry.centipawnLoss)
   })
 
   return {
-    white: average(buckets.w),
-    black: average(buckets.b),
+    white: accuracyOfLosses(overall.w),
+    black: accuracyOfLosses(overall.b),
+    phases: Object.fromEntries(PHASES.map((phase) => [phase, {
+      white: sideSummary(phaseBuckets[phase].w),
+      black: sideSummary(phaseBuckets[phase].b),
+    }])),
   }
+}
+
+function sideSummary(losses) {
+  return {
+    accuracy: accuracyOfLosses(losses),
+    acpl: losses.length ? Math.round(losses.reduce((sum, loss) => sum + loss, 0) / losses.length) : null,
+    moves: losses.length,
+  }
+}
+
+function accuracyOfLosses(losses) {
+  return average(losses.map(accuracyFromLoss))
 }
 
 function average(values) {

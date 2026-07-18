@@ -3,6 +3,11 @@
 
 import { parsePgn } from './chessGame'
 import { BOOK_VERSION, detectOpening } from './openings'
+import { parseElo, playedAtFromHeaders } from './stats'
+
+// Bump when recordFromParsed learns new fields, so backfillRecords re-derives
+// them for games saved by older versions.
+const SCHEMA_VERSION = 2
 
 const DB_NAME = 'chess-analyzer'
 const DB_VERSION = 1
@@ -108,8 +113,13 @@ export function recordFromParsed(pgnText, parsed) {
     eco: clean(headers.ECO) || detected?.eco || '',
     opening: clean(headers.Opening) || detected?.name || '',
     moveCount: parsed.moves.length,
+    whiteElo: parseElo(headers.WhiteElo),
+    blackElo: parseElo(headers.BlackElo),
+    timeControl: clean(headers.TimeControl),
+    playedAt: playedAtFromHeaders(headers),
     accuracy: { white: null, black: null },
     bookVersion: BOOK_VERSION,
+    schemaVersion: SCHEMA_VERSION,
   }
 }
 
@@ -157,21 +167,29 @@ export async function deleteGame(id) {
   await promisify(store.delete(id))
 }
 
-// Re-detect openings for games stored before the current book version (e.g.
-// games saved before opening detection existed). Returns the count updated.
-export async function backfillOpenings() {
+// Re-derive fields for games stored by older app versions: openings for stale
+// book versions, plus Elo / time control / playedAt for records saved before
+// those existed. Returns the count updated.
+export async function backfillRecords() {
   const games = await listGames()
-  const stale = games.filter((game) => game.bookVersion !== BOOK_VERSION)
+  const stale = games.filter((game) =>
+    game.bookVersion !== BOOK_VERSION || (game.schemaVersion || 1) < SCHEMA_VERSION)
   let updated = 0
 
   for (const game of stale) {
     try {
       const parsed = parsePgn(game.pgn)
+      const headers = parsed.headers || {}
       const detected = detectOpening(parsed.positions)
       await patchGame(game.id, {
         eco: game.eco || detected?.eco || '',
         opening: game.opening || detected?.name || '',
+        whiteElo: game.whiteElo ?? parseElo(headers.WhiteElo),
+        blackElo: game.blackElo ?? parseElo(headers.BlackElo),
+        timeControl: game.timeControl || clean(headers.TimeControl),
+        playedAt: game.playedAt ?? playedAtFromHeaders(headers),
         bookVersion: BOOK_VERSION,
+        schemaVersion: SCHEMA_VERSION,
       }, game.lastOpenedAt)
       updated += 1
     } catch {

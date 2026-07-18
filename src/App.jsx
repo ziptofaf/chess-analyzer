@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
+import AccuracyReport from './components/AccuracyReport'
 import AnalysisPanel from './components/AnalysisPanel'
 import ChessBoard from './components/ChessBoard'
 import EvaluationChart from './components/EvaluationChart'
@@ -10,13 +11,14 @@ import PgnImporter from './components/PgnImporter'
 import PositionImporter from './components/PositionImporter'
 import StatsPanel from './components/StatsPanel'
 import { analyzeGame, analyzePosition, buildMoveRecord } from './lib/analysis'
-import { boardFromFen, linePositionsFromUci, parsePgn } from './lib/chessGame'
+import { boardFromFen, linePositionsFromUci, parsePgn, splitPgn } from './lib/chessGame'
 import { recognizeChessPosition } from './lib/chessVision'
 import {
-  backfillOpenings,
+  backfillRecords,
   clearAnalyses,
   deleteGame,
   estimateStorage,
+  getGame,
   isLibraryWorthy,
   listGames,
   patchGame,
@@ -50,6 +52,7 @@ function App() {
   const [analysis, setAnalysis] = useState({ moves: [], accuracy: initialAccuracy })
   const [progress, setProgress] = useState({ completed: 0, total: 0 })
   const [error, setError] = useState('')
+  const [importSummary, setImportSummary] = useState('')
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [isBoardFlipped, setIsBoardFlipped] = useState(false)
   const [lineReplay, setLineReplay] = useState(null)
@@ -70,7 +73,9 @@ function App() {
   const [liveMoves, setLiveMoves] = useState([])
   const [liveFen, setLiveFen] = useState(null)
   const [liveAnalysisStatus, setLiveAnalysisStatus] = useState('')
+  const [batch, setBatch] = useState(null)
   const abortRef = useRef(null)
+  const batchAbortRef = useRef(null)
   const liveEngineRef = useRef(null)
   const liveEngineQueueRef = useRef(Promise.resolve())
   const liveAnalysisIdRef = useRef(0)
@@ -86,7 +91,7 @@ function App() {
   }, [screenshotUrl])
 
   useEffect(() => {
-    backfillOpenings()
+    backfillRecords()
       .catch(() => {})
       .finally(refreshLibrary)
   }, [])
@@ -196,8 +201,10 @@ function App() {
 
   function loadGame(pgnText) {
     const source = typeof pgnText === 'string' ? pgnText : pgn
+    const chunks = splitPgn(source)
+    const primary = chunks[0] || source
     try {
-      const parsed = parsePgn(source)
+      const parsed = parsePgn(primary)
       setGame(parsed)
       setSelectedPly(0)
       setLineReplay(null)
@@ -206,8 +213,10 @@ function App() {
       setAnalysis({ moves: [], accuracy: initialAccuracy })
       setProgress({ completed: 0, total: 0 })
       setError('')
+      setImportSummary('')
       resetExploration()
-      saveToLibrary(source, parsed)
+      saveToLibrary(primary, parsed)
+      if (chunks.length > 1) importRemainingGames(chunks.slice(1))
       return parsed
     } catch (parseError) {
       setGame(null)
@@ -219,9 +228,39 @@ function App() {
       setAnalysis({ moves: [], accuracy: initialAccuracy })
       setProgress({ completed: 0, total: 0 })
       setError(parseError.message)
+      setImportSummary('')
       resetExploration()
       return null
     }
+  }
+
+  // A multi-game PGN (chess.com export) puts the first game on the board and
+  // files the rest straight into the library.
+  async function importRemainingGames(chunks) {
+    let saved = 0
+    let skipped = 0
+
+    for (const chunk of chunks) {
+      try {
+        const parsed = parsePgn(chunk)
+        if (!isLibraryWorthy(parsed.headers || {})) {
+          skipped += 1
+          continue
+        }
+        await upsertGame(recordFromParsed(chunk, parsed))
+        saved += 1
+      } catch {
+        skipped += 1
+      }
+    }
+
+    refreshLibrary()
+    const total = chunks.length + 1
+    setImportSummary(
+      `Imported ${total - skipped} of ${total} games — first game is on the board, ${saved} more in the library`
+      + (skipped > 0 ? ` (${skipped} skipped)` : '') + '.',
+    )
+    if (saved > 0) setIsLibraryOpen(true)
   }
 
   function saveToLibrary(pgnText, parsed) {
@@ -316,7 +355,67 @@ function App() {
     }
   }
 
+  // Analyze every unanalyzed library game in `ids`, one at a time, caching each
+  // result. One game failing (or its PGN no longer parsing) skips it, not the run.
+  async function runBatchAnalysis(ids) {
+    if (!ids?.length || batch) return
+
+    batchAbortRef.current = new AbortController()
+    const signal = batchAbortRef.current.signal
+    setBatch({ completed: 0, total: ids.length, label: '', moveCompleted: 0, moveTotal: 0 })
+
+    try {
+      for (const [index, id] of ids.entries()) {
+        if (signal.aborted) break
+        const record = await getGame(id)
+        if (!record?.pgn) continue
+
+        let parsed
+        try {
+          parsed = parsePgn(record.pgn)
+        } catch {
+          continue
+        }
+
+        setBatch({
+          completed: index,
+          total: ids.length,
+          label: `${record.white} vs ${record.black}`,
+          moveCompleted: 0,
+          moveTotal: parsed.moves.length,
+        })
+
+        try {
+          const result = await analyzeGame(parsed, {
+            depth: GAME_ANALYSIS_DEPTH,
+            signal,
+            onProgress: ({ completed, total }) =>
+              setBatch((current) => current ? { ...current, moveCompleted: completed, moveTotal: total } : current),
+          })
+          await patchGame(id, {
+            accuracy: result.accuracy,
+            analysis: { moves: result.moves, accuracy: result.accuracy, depth: GAME_ANALYSIS_DEPTH, analyzedAt: Date.now() },
+            // Batch analysis isn't "opening" the game — keep its recency.
+            lastOpenedAt: record.lastOpenedAt ?? record.savedAt,
+          })
+          setBatch((current) => current ? { ...current, completed: index + 1 } : current)
+          refreshLibrary()
+        } catch (batchError) {
+          if (batchError.name === 'AbortError') break
+        }
+      }
+    } finally {
+      setBatch(null)
+      refreshLibrary()
+    }
+  }
+
+  function cancelBatchAnalysis() {
+    batchAbortRef.current?.abort()
+  }
+
   async function runAnalysis() {
+    if (batch) return
     const parsed = game || loadGame()
     if (!parsed) return
 
@@ -534,7 +633,9 @@ function App() {
       <PgnImporter
         pgn={pgn}
         error={error}
+        notice={importSummary}
         isAnalyzing={isAnalyzing}
+        disabled={Boolean(batch)}
         progress={progress}
         isOpen={isPgnImporterOpen}
         onToggle={setIsPgnImporterOpen}
@@ -558,6 +659,10 @@ function App() {
         onPlayerChange={changeStatsPlayer}
         isOpen={isStatsOpen}
         onToggle={setIsStatsOpen}
+        batch={batch}
+        isBusy={isAnalyzing}
+        onBatchAnalyze={runBatchAnalysis}
+        onCancelBatch={cancelBatchAnalysis}
       />
 
       <PositionImporter
@@ -623,7 +728,6 @@ function App() {
             selectedAnalysis={selectedAnalysis}
             positionAnalysis={livePosition ? null : positionAnalysis}
             positionFen={livePosition?.fen || positionGame?.positions[0]?.fen || ''}
-            accuracy={analysis.accuracy}
             isAnalyzing={isAnalyzing || (lastLiveMove && !lastLiveMove.analysis)}
             onPlayEngineLine={playEngineLine}
           />
@@ -633,6 +737,12 @@ function App() {
               analysis={analysis.moves}
               selectedPly={selectedPly}
               onSelectPly={selectGamePly}
+            />
+          )}
+          {game && (
+            <AccuracyReport
+              accuracy={analysis.accuracy}
+              hasAnalysis={analysis.moves.length > 0}
             />
           )}
         </div>

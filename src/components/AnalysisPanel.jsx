@@ -1,14 +1,8 @@
-function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis, positionFen, accuracy, isAnalyzing, onPlayEngineLine }) {
+function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis, positionFen, isAnalyzing, onPlayEngineLine }) {
   return (
     <section className="card analysis-panel">
       <p className="eyebrow">Engine report</p>
       <h2>{positionAnalysis ? 'Position analysis' : 'Move quality'}</h2>
-      {!positionAnalysis && (
-        <div className="accuracy-summary">
-          <span>Accuracy</span>
-          <strong>White {formatAccuracy(accuracy.white)} · Black {formatAccuracy(accuracy.black)}</strong>
-        </div>
-      )}
       {positionAnalysis ? (
         <div className="current-analysis">
           <h3>Best moves from current position</h3>
@@ -62,10 +56,6 @@ function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis,
       ) : <p>{game ? 'Select a move to inspect it.' : 'Load a PGN or screenshot position to begin.'}</p>}
     </section>
   )
-}
-
-function formatAccuracy(value) {
-  return value === null || value === undefined ? '—' : `${value}%`
 }
 
 function formatCp(value) {

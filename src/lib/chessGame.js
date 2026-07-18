@@ -1,5 +1,30 @@
 import { Chess } from 'chess.js'
 
+// Split a multi-game PGN (e.g. a chess.com "download my games" export) into
+// individual game texts. A new game starts at a header tag line that follows
+// movetext. Inline annotations like {[%clk 0:02:58]} never start a line with
+// a letter after "[", so they don't trigger a split.
+export function splitPgn(text) {
+  const games = []
+  let current = []
+  let seenMovetext = false
+
+  for (const line of (text || '').split(/\r?\n/)) {
+    const isHeader = /^\s*\[[A-Za-z]/.test(line)
+    if (isHeader && seenMovetext) {
+      games.push(current.join('\n').trim())
+      current = []
+      seenMovetext = false
+    }
+    if (!isHeader && line.trim()) seenMovetext = true
+    current.push(line)
+  }
+
+  const last = current.join('\n').trim()
+  if (last) games.push(last)
+  return games.filter(Boolean)
+}
+
 export function parsePgn(pgn) {
   const text = pgn.trim()
 
