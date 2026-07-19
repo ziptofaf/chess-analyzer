@@ -105,6 +105,10 @@
   stroke: #ef4444;
 }
 
+.evaluation-point.wtf circle {
+  stroke: #a21caf;
+}
+
 .evaluation-point.selected circle,
 .evaluation-point:focus circle {
   fill: var(--accent);
@@ -959,6 +963,58 @@ textarea {
   width: 100%;
 }
 
+/* Name plates hug the board, indented past the eval bar so they align with it. */
+.player-plate {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin: 6px auto 0;
+  max-width: 522px;
+  /* Taller than the "to move" pill, so its appearance never shifts the board. */
+  min-height: 22px;
+  padding-left: 42px;
+  width: 100%;
+}
+
+.player-plate strong {
+  color: var(--text-h);
+  font-size: 14px;
+}
+
+.player-plate-elo {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-plate-dot {
+  border-radius: 50%;
+  flex: none;
+  height: 12px;
+  width: 12px;
+}
+
+.player-plate-dot.white {
+  background: #f4f4f2;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.player-plate-dot.black {
+  background: #1f242c;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+
+.player-plate-turn {
+  background: var(--button-bg);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 8px;
+  text-transform: uppercase;
+}
+
 .board {
   aspect-ratio: 1;
   container-type: inline-size;
@@ -1384,6 +1440,22 @@ dd.blunder {
   color: white;
 }
 
+.move.wtf,
+dd.wtf {
+  background: #a21caf;
+  color: white;
+}
+
+.wtf-note {
+  background: #fae8ff;
+  border-radius: 10px;
+  color: #86198f;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+}
+
 .move.inaccuracy,
 dd.inaccuracy {
   background: #ffedd5;
@@ -1416,7 +1488,8 @@ dd.inaccuracy {
 .impact-item.best,
 .impact-item.good,
 .impact-item.inaccuracy,
-.impact-item.blunder {
+.impact-item.blunder,
+.impact-item.wtf {
   border-color: currentColor;
 }
 

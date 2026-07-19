@@ -1,3 +1,5 @@
+import { classificationLabel } from '../lib/analysis'
+
 function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis, positionFen, isAnalyzing, onPlayEngineLine }) {
   return (
     <section className="card analysis-panel">
@@ -24,11 +26,19 @@ function AnalysisPanel({ game, selectedMove, selectedAnalysis, positionAnalysis,
           {selectedAnalysis ? (
             <>
               <dl>
-                <div><dt>Classification</dt><dd className={selectedAnalysis.classification}>{selectedAnalysis.classification}</dd></div>
+                <div><dt>Classification</dt><dd className={selectedAnalysis.classification}>{classificationLabel(selectedAnalysis.classification)}</dd></div>
                 <div><dt>Eval before</dt><dd>{formatCp(selectedAnalysis.evalBeforeCp)}</dd></div>
                 <div><dt>Eval after</dt><dd>{formatCp(selectedAnalysis.evalAfterCp)}</dd></div>
                 <div><dt>Centipawn loss</dt><dd>{selectedAnalysis.centipawnLoss}</dd></div>
               </dl>
+              {selectedAnalysis.wtf && (
+                <p className="wtf-note">
+                  {selectedAnalysis.wtf.okMoves} of {selectedAnalysis.wtf.legalMoves} legal moves kept the position fine
+                  {selectedAnalysis.wtf.worseMoves === 0
+                    ? ' — this was the single worst move on the board.'
+                    : ` — only ${selectedAnalysis.wtf.worseMoves} ${selectedAnalysis.wtf.worseMoves === 1 ? 'was' : 'were'} worse than the one played.`}
+                </p>
+              )}
               <h3>Top engine choices</h3>
               <ol className="best-lines">
                 {selectedAnalysis.bestMoves.map((line) => (

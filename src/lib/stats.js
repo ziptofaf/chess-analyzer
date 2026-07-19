@@ -1,6 +1,8 @@
 // Win/loss + opening aggregation over the stored game library. All pure — the
 // "perspective" is a player name, since each PGN has two sides.
 
+import { cleanTag } from './pgnTags.js'
+
 const DAY_MS = 86400000
 
 function emptyTally() {
@@ -27,34 +29,6 @@ function record(tally, outcome) {
 export function scorePct(tally) {
   if (!tally.played) return null
   return Math.round(((tally.wins + tally.draws * 0.5) / tally.played) * 100)
-}
-
-// PGN tag helpers ------------------------------------------------------------
-// (Mirrors gameStore's clean(): chess.js fills missing tags with "?" runs.)
-
-function cleanTag(value) {
-  const text = (value || '').trim()
-  if (!text || /^[?]+$/.test(text) || /^[?.]+$/.test(text)) return ''
-  return text
-}
-
-export function parseElo(value) {
-  const elo = parseInt(cleanTag(value), 10)
-  return Number.isFinite(elo) && elo > 0 ? elo : null
-}
-
-// UTC timestamp of the game from its headers, or null when undated. Falls back
-// to midday when no clock is present so day-window boundaries behave sanely.
-export function playedAtFromHeaders(headers = {}) {
-  const date = cleanTag(headers.UTCDate) || cleanTag(headers.Date)
-  if (!date) return null
-  const [year, month, day] = date.split('.').map(Number)
-  if (!year || !month || !day) return null
-
-  const time = cleanTag(headers.UTCTime) || cleanTag(headers.Time) || cleanTag(headers.EndTime)
-  const clock = time.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
-  const [hours, minutes, seconds] = clock ? [+clock[1], +clock[2], +(clock[3] || 0)] : [12, 0, 0]
-  return Date.UTC(year, month - 1, day, hours, minutes, seconds)
 }
 
 // Elo per time control isn't comparable 1:1 (a 900 blitz ≠ 900 rapid), so all
@@ -157,10 +131,12 @@ function computeRatings(entries) {
 
   for (const { game, color } of entries) {
     const elo = color === 'white' ? game.whiteElo : game.blackElo
-    if (elo == null) continue
+    // Undated games can't be placed on the timeline — including them (only
+    // possible in the all-time window) would corrupt first/last/delta.
+    if (elo == null || game.playedAt == null) continue
     const cls = timeControlClass(game.timeControl)
     if (!groups.has(cls)) groups.set(cls, [])
-    groups.get(cls).push({ playedAt: game.playedAt ?? 0, elo })
+    groups.get(cls).push({ playedAt: game.playedAt, elo })
   }
 
   return TIME_CLASS_ORDER
@@ -186,7 +162,7 @@ function computeRatings(entries) {
 function computeAccuracySummary(entries) {
   const accuracies = []
   const phases = { opening: [], middlegame: [], endgame: [] }
-  const counts = { blunder: 0, inaccuracy: 0, best: 0, great: 0 }
+  const counts = { blunder: 0, wtf: 0, inaccuracy: 0 }
   const unanalyzedIds = []
   let analyzedGames = 0
 
@@ -222,13 +198,14 @@ function computeAccuracySummary(entries) {
       middlegame: mean(phases.middlegame),
       endgame: mean(phases.endgame),
     },
-    blundersPerGame: perGame(counts.blunder, analyzedGames),
+    // A WTF blunder is still a blunder — it counts in both.
+    blundersPerGame: perGame(counts.blunder + counts.wtf, analyzedGames),
+    wtfPerGame: perGame(counts.wtf, analyzedGames),
     inaccuraciesPerGame: perGame(counts.inaccuracy, analyzedGames),
-    bestPerGame: perGame(counts.best + counts.great, analyzedGames),
   }
 }
 
-function mean(values) {
+export function mean(values) {
   if (!values.length) return null
   return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
 }

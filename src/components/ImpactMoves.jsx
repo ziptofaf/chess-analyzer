@@ -1,3 +1,5 @@
+import { classificationLabel } from '../lib/analysis'
+
 function ImpactMoves({ moves, selectedPly, onSelectPly, hasAnalysis }) {
   return (
     <section className="card impact-moves">
@@ -19,7 +21,7 @@ function ImpactMoves({ moves, selectedPly, onSelectPly, hasAnalysis }) {
               <span className="impact-rank">#{index + 1}</span>
               <span>
                 <strong>{move.moveNumber}{move.color === 'w' ? '.' : '...'} {move.san}</strong>
-                <small>{move.color === 'w' ? 'White' : 'Black'} · {move.classification}</small>
+                <small>{move.color === 'w' ? 'White' : 'Black'} · {classificationLabel(move.classification)}</small>
               </span>
               <span className="impact-score">
                 <strong>{formatCpSwing(move.impact)}</strong>

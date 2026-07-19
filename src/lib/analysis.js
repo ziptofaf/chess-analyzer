@@ -1,6 +1,9 @@
+import { Chess } from 'chess.js'
 import { sideToMove } from './chessGame'
 import { PHASES, annotatePhases } from './gamePhases'
+import { mean } from './stats'
 import { StockfishClient } from './stockfishClient'
+import { WTF_MIN_LEGAL_MOVES, WTF_MIN_LOSS, WTF_SCAN_DEPTH, judgeWtf } from './wtfBlunder'
 
 const MATE_SCORE = 100000
 
@@ -56,6 +59,30 @@ export function classifyMove(loss, move, lines, bestScore) {
   return 'inaccuracy'
 }
 
+export function classificationLabel(classification) {
+  return classification === 'wtf' ? 'WTF??' : classification
+}
+
+// Full-width MultiPV scan (one line per legal move) at reduced depth, then the
+// pure judgeWtf() verdict on the resulting score distribution.
+async function detectWtfBlunder(client, move) {
+  try {
+    const legalMoves = new Chess(move.fenBefore).moves().length
+    if (legalMoves < WTF_MIN_LEGAL_MOVES) return null
+
+    const scan = await client.analyzeFen(move.fenBefore, { depth: WTF_SCAN_DEPTH, multiPv: legalMoves })
+    const scores = scan.lines.map(scoreToCp)
+    const playedLine = scan.lines.find((line) => line.moveUci === move.uci)
+    // Missing from a full-width scan means the engine ranked it below
+    // everything it reported — treat it as bottom of the barrel.
+    const playedScore = playedLine ? scoreToCp(playedLine) : -Infinity
+
+    return judgeWtf(scores, playedScore)
+  } catch {
+    return null // a failed scan never blocks the main analysis
+  }
+}
+
 export function accuracyFromLoss(loss) {
   return Math.max(0, Math.min(100, 100 - Math.pow(Math.max(0, loss), 0.85)))
 }
@@ -97,7 +124,14 @@ export async function analyzeGame(game, { depth = 10, signal, onProgress } = {})
       const before = await client.analyzeFen(move.fenBefore, { depth })
       const after = await client.analyzeFen(move.fenAfter, { depth: Math.max(6, depth - 2), multiPv: 1 })
 
-      results.push(buildMoveRecord(before, after, move))
+      let record = buildMoveRecord(before, after, move)
+      // Re-check the signal: the WTF scan is a whole extra engine search, and
+      // a cancel clicked during the main evals should not have to wait it out.
+      if (!signal?.aborted && record.classification === 'blunder' && record.centipawnLoss >= WTF_MIN_LOSS) {
+        const wtf = await detectWtfBlunder(client, move)
+        if (wtf) record = { ...record, classification: 'wtf', wtf }
+      }
+      results.push(record)
 
       onProgress?.({ completed: index + 1, total: game.moves.length })
     }
@@ -147,16 +181,11 @@ export function calculateAccuracy(moves, analysis) {
 function sideSummary(losses) {
   return {
     accuracy: accuracyOfLosses(losses),
-    acpl: losses.length ? Math.round(losses.reduce((sum, loss) => sum + loss, 0) / losses.length) : null,
+    acpl: mean(losses),
     moves: losses.length,
   }
 }
 
 function accuracyOfLosses(losses) {
-  return average(losses.map(accuracyFromLoss))
-}
-
-function average(values) {
-  if (!values.length) return null
-  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
+  return mean(losses.map(accuracyFromLoss))
 }

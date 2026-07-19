@@ -3,7 +3,7 @@
 
 import { parsePgn } from './chessGame'
 import { BOOK_VERSION, detectOpening } from './openings'
-import { parseElo, playedAtFromHeaders } from './stats'
+import { cleanTag as clean, parseElo, playedAtFromHeaders } from './pgnTags.js'
 
 // Bump when recordFromParsed learns new fields, so backfillRecords re-derives
 // them for games saved by older versions.
@@ -52,14 +52,6 @@ function promisify(request) {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
-}
-
-// chess.js fills the Seven-Tag Roster with placeholders ("?", "????.??.??")
-// when a PGN omits them — treat those as absent.
-function clean(value) {
-  const text = (value || '').trim()
-  if (!text || /^[?]+$/.test(text) || /^[?.]+$/.test(text)) return ''
-  return text
 }
 
 function normalize(value) {
@@ -123,22 +115,38 @@ export function recordFromParsed(pgnText, parsed) {
   }
 }
 
-// Insert or refresh a game. Existing rows keep their original savedAt and any
-// accuracy already computed, so a re-import never clobbers prior analysis.
-export async function upsertGame(record, now = Date.now()) {
-  const store = await tx('readwrite')
-  const existing = await promisify(store.get(record.id))
+// Merge an incoming record onto what's stored: existing rows keep their
+// original savedAt and any accuracy/analysis already computed, so a re-import
+// never clobbers prior analysis (recordFromParsed carries neither).
+function mergeRecord(existing, record, now) {
   const hasExistingAccuracy = existing?.accuracy?.white != null || existing?.accuracy?.black != null
-  const merged = {
+  return {
     ...record,
     savedAt: existing?.savedAt ?? now,
-    // Preserve any prior analysis on re-import — recordFromParsed has neither.
     accuracy: hasExistingAccuracy ? existing.accuracy : record.accuracy,
     ...(existing?.analysis ? { analysis: existing.analysis } : {}),
     lastOpenedAt: now,
   }
+}
+
+// Insert or refresh a game.
+export async function upsertGame(record, now = Date.now()) {
+  const store = await tx('readwrite')
+  const existing = await promisify(store.get(record.id))
+  const merged = mergeRecord(existing, record, now)
   await promisify(store.put(merged))
   return merged
+}
+
+// Bulk insert/refresh (multi-game PGN imports) in a single transaction —
+// hundreds of games cost one transaction instead of one each.
+export async function upsertGames(records, now = Date.now()) {
+  const store = await tx('readwrite')
+  for (const record of records) {
+    const existing = await promisify(store.get(record.id))
+    store.put(mergeRecord(existing, record, now))
+  }
+  return records.length
 }
 
 export async function patchGame(id, fields, now = Date.now()) {

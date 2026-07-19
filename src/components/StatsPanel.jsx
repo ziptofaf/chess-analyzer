@@ -104,6 +104,7 @@ function AccuracySection({ accuracy, batch, isBusy, onBatchAnalyze, onCancelBatc
             <AccuracyStat label="Middlegame" value={accuracy.phases.middlegame} />
             <AccuracyStat label="Endgame" value={accuracy.phases.endgame} />
             <AccuracyStat label="Blunders / game" value={accuracy.blundersPerGame} suffix="" />
+            <AccuracyStat label="WTF?? / game" value={accuracy.wtfPerGame} suffix="" />
             <AccuracyStat label="Inaccuracies / game" value={accuracy.inaccuraciesPerGame} suffix="" />
           </div>
           <p className="helper-text">Based on {accuracy.analyzedGames} of {accuracy.totalGames} games in this window.</p>

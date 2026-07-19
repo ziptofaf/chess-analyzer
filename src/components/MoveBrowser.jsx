@@ -1,3 +1,5 @@
+import { classificationLabel } from '../lib/analysis'
+
 function MoveBrowser({ moves, selectedPly, analysisByPly, onSelectPly }) {
   const pairs = []
   for (let i = 0; i < moves.length; i += 2) pairs.push([moves[i], moves[i + 1]])
@@ -37,7 +39,7 @@ function MoveButton({ move, selectedPly, analysis, onSelectPly }) {
       title={`${move.color === 'w' ? 'White' : 'Black'} ${move.san}`}
     >
       <span>{move.san}</span>
-      {analysis && <small>{analysis.classification}</small>}
+      {analysis && <small>{classificationLabel(analysis.classification)}</small>}
     </button>
   )
 }

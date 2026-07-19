@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Chess } from 'chess.js'
+import { sideToMove } from '../lib/chessGame'
 import ChessPiece from './ChessPiece'
 
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 }
 
 function ChessBoard({
   position,
+  players = null,
   movesLength = 0,
   selectedPly = 0,
   isFlipped = false,
@@ -21,16 +23,17 @@ function ChessBoard({
 }) {
   const [selectedSquare, setSelectedSquare] = useState(null)
   const isInteractive = typeof onMove === 'function' && !lineReplay
+  const fen = position?.fen || null
 
   const legalDestinations = useMemo(() => {
-    if (!isInteractive || !selectedSquare || !position?.fen) return new Set()
+    if (!isInteractive || !selectedSquare || !fen) return new Set()
     try {
-      const chess = new Chess(position.fen)
+      const chess = new Chess(fen)
       return new Set(chess.moves({ square: selectedSquare, verbose: true }).map((move) => move.to))
     } catch {
       return new Set()
     }
-  }, [isInteractive, selectedSquare, position?.fen])
+  }, [isInteractive, selectedSquare, fen])
 
   function handleSquareClick(square) {
     if (!isInteractive) return
@@ -45,8 +48,7 @@ function ChessBoard({
     }
     const cell = position.board.flat().find((entry) => entry.square === square)
     if (cell?.piece) {
-      const stm = position.fen?.split(' ')[1]
-      if (cell.color === stm) setSelectedSquare(square)
+      if (cell.color === (fen ? sideToMove(fen) : null)) setSelectedSquare(square)
     } else {
       setSelectedSquare(null)
     }
@@ -55,6 +57,9 @@ function ChessBoard({
   const lastSquares = new Set(position?.lastMove ? [position.lastMove.from, position.lastMove.to] : [])
   const squares = isFlipped ? position.board.flat().toReversed() : position.board.flat()
   const material = materialDifference(position?.fen)
+  const moverColor = fen ? sideToMove(fen) : 'w'
+  const topColor = isFlipped ? 'white' : 'black'
+  const bottomColor = isFlipped ? 'black' : 'white'
 
   return (
     <section className="card board-card">
@@ -65,6 +70,7 @@ function ChessBoard({
           <strong>Ply {position?.ply ?? 0}</strong>
         </div>
       </div>
+      {players && <PlayerPlate player={players[topColor]} color={topColor} toMove={moverColor === topColor[0]} />}
       <div className="board-with-bar">
         <EvalBar evalCp={evalCp} isFlipped={isFlipped} />
         <div className="board" aria-label="Chess board">
@@ -90,6 +96,7 @@ function ChessBoard({
         })}
         </div>
       </div>
+      {players && <PlayerPlate player={players[bottomColor]} color={bottomColor} toMove={moverColor === bottomColor[0]} />}
       <div className="material-difference" aria-label="Material difference">
         <span>White material {formatMaterial(material.white)}</span>
         <strong>{formatMaterialLead(material.diff)}</strong>
@@ -120,6 +127,17 @@ function ChessBoard({
         <button type="button" onClick={() => onSelectPly(Math.min(movesLength, selectedPly + 1))} disabled={selectedPly >= movesLength}>→</button>
       </div>
     </section>
+  )
+}
+
+function PlayerPlate({ player, color, toMove }) {
+  return (
+    <div className={`player-plate ${toMove ? 'to-move' : ''}`}>
+      <span className={`player-plate-dot ${color}`} aria-label={color} />
+      <strong>{player.name}</strong>
+      {player.elo && <span className="player-plate-elo">({player.elo})</span>}
+      {toMove && <span className="player-plate-turn">to move</span>}
+    </div>
   )
 }
 

@@ -24,7 +24,9 @@ import {
   patchGame,
   recordFromParsed,
   upsertGame,
+  upsertGames,
 } from './lib/gameStore'
+import { cleanTag } from './lib/pgnTags.js'
 import { setMuted, soundForMove } from './lib/sounds'
 import { rankPlayers } from './lib/stats'
 import { StockfishClient } from './lib/stockfishClient'
@@ -91,6 +93,9 @@ function App() {
   }, [screenshotUrl])
 
   useEffect(() => {
+    // Populate the library immediately; the backfill migration (which can take
+    // a while on a large library after a schema bump) re-refreshes when done.
+    refreshLibrary()
     backfillRecords()
       .catch(() => {})
       .finally(refreshLibrary)
@@ -138,11 +143,24 @@ function App() {
 
   const analyzedCount = useMemo(() => libraryGames.filter((g) => g.analysis?.moves?.length).length, [libraryGames])
   const analysisBytes = useMemo(
-    () => libraryGames.reduce((sum, g) => (g.analysis ? sum + new Blob([JSON.stringify(g.analysis)]).size : sum), 0),
+    () => libraryGames.reduce((sum, g) => sum + analysisSize(g.analysis), 0),
     [libraryGames],
   )
 
   const analysisByPly = useMemo(() => Object.fromEntries(analysis.moves.map((entry) => [entry.ply, entry])), [analysis])
+  // Name plates for the board — only when the loaded PGN actually names players
+  // (the built-in sample and screenshot positions don't).
+  const boardPlayers = useMemo(() => {
+    const headers = game?.headers
+    if (!headers) return null
+    const white = cleanTag(headers.White)
+    const black = cleanTag(headers.Black)
+    if (!white && !black) return null
+    return {
+      white: { name: white || 'White', elo: cleanTag(headers.WhiteElo) },
+      black: { name: black || 'Black', elo: cleanTag(headers.BlackElo) },
+    }
+  }, [game])
   const impactMoves = useMemo(() => getImpactMoves(game?.moves || [], analysis.moves), [game, analysis.moves])
   const lastLiveMove = liveMoves.length > 0 ? liveMoves[liveMoves.length - 1] : null
   const pgnSelectedMove = game?.moves.find((move) => move.ply === selectedPly) || null
@@ -237,7 +255,7 @@ function App() {
   // A multi-game PGN (chess.com export) puts the first game on the board and
   // files the rest straight into the library.
   async function importRemainingGames(chunks) {
-    let saved = 0
+    const records = []
     let skipped = 0
 
     for (const chunk of chunks) {
@@ -247,13 +265,21 @@ function App() {
           skipped += 1
           continue
         }
-        await upsertGame(recordFromParsed(chunk, parsed))
-        saved += 1
+        records.push(recordFromParsed(chunk, parsed))
       } catch {
         skipped += 1
       }
     }
 
+    let saved = 0
+    if (records.length > 0) {
+      try {
+        await upsertGames(records)
+        saved = records.length
+      } catch {
+        skipped += records.length
+      }
+    }
     refreshLibrary()
     const total = chunks.length + 1
     setImportSummary(
@@ -355,6 +381,15 @@ function App() {
     }
   }
 
+  // The one shape a cached analysis is stored in — shared by single-game and
+  // batch analysis so the record layout can't drift between the two.
+  function analysisPatch(result) {
+    return {
+      accuracy: result.accuracy,
+      analysis: { moves: result.moves, accuracy: result.accuracy, depth: GAME_ANALYSIS_DEPTH, analyzedAt: Date.now() },
+    }
+  }
+
   // Analyze every unanalyzed library game in `ids`, one at a time, caching each
   // result. One game failing (or its PGN no longer parsing) skips it, not the run.
   async function runBatchAnalysis(ids) {
@@ -392,14 +427,15 @@ function App() {
             onProgress: ({ completed, total }) =>
               setBatch((current) => current ? { ...current, moveCompleted: completed, moveTotal: total } : current),
           })
-          await patchGame(id, {
-            accuracy: result.accuracy,
-            analysis: { moves: result.moves, accuracy: result.accuracy, depth: GAME_ANALYSIS_DEPTH, analyzedAt: Date.now() },
+          const merged = await patchGame(id, {
+            ...analysisPatch(result),
             // Batch analysis isn't "opening" the game — keep its recency.
             lastOpenedAt: record.lastOpenedAt ?? record.savedAt,
           })
           setBatch((current) => current ? { ...current, completed: index + 1 } : current)
-          refreshLibrary()
+          // Swap just the finished record into state — a full refreshLibrary
+          // here would re-read every analysis blob in the library per game.
+          if (merged) setLibraryGames((games) => games.map((g) => (g.id === id ? merged : g)))
         } catch (batchError) {
           if (batchError.name === 'AbortError') break
         }
@@ -436,10 +472,7 @@ function App() {
       setIsPgnImporterOpen(false)
       if (currentGameId) {
         // Cache the full analysis so reopening this game is instant (no re-run).
-        patchGame(currentGameId, {
-          accuracy: result.accuracy,
-          analysis: { moves: result.moves, accuracy: result.accuracy, depth: GAME_ANALYSIS_DEPTH, analyzedAt: Date.now() },
-        })
+        patchGame(currentGameId, analysisPatch(result))
           .then(refreshLibrary)
           .catch(() => {})
       }
@@ -684,6 +717,7 @@ function App() {
             <>
               <ChessBoard
                 position={previewPosition || selectedPosition}
+                players={boardPlayers}
                 movesLength={game?.moves.length || 0}
                 selectedPly={selectedPly}
                 isFlipped={isBoardFlipped}
@@ -772,6 +806,20 @@ function App() {
       </footer>
     </main>
   )
+}
+
+// Size estimates are cached per analysis object, so recomputing the footer
+// total only stringifies blobs it hasn't seen (e.g. the one game a batch
+// iteration just swapped into state), not the whole library every time.
+const analysisSizeCache = new WeakMap()
+function analysisSize(analysis) {
+  if (!analysis) return 0
+  let size = analysisSizeCache.get(analysis)
+  if (size === undefined) {
+    size = new Blob([JSON.stringify(analysis)]).size
+    analysisSizeCache.set(analysis, size)
+  }
+  return size
 }
 
 function formatBytes(bytes) {
