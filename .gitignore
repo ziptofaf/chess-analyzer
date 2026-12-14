@@ -54,3 +54,8 @@ Thumbs.db
 
 # Copied at build time from node_modules/stockfish/bin by scripts/copy-stockfish.sh
 public/stockfish
+
+# Local-only files (kept out of the public repo)
+.claude
+examples
+scripts/deploy.sh
